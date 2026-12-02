@@ -772,13 +772,22 @@ async function loadMore() {
   state.loadingMore = true;
   updateGridEnd();
   try {
+    // Page from what is actually loaded, not a page counter: trashing photos
+    // from the wall shifts the server's ordering left, and a counter would
+    // skip exactly that many photos.
+    const loaded = state.results.length;
+    const page = Math.floor(loaded / state.perPage) + 1;
     const result = await request("/search", {
-      method: "POST", body: JSON.stringify(searchBody(state.page + 1)),
+      method: "POST", body: JSON.stringify(searchBody(page)),
     });
     if (seq !== state.searchSeq) return null;
-    state.page += 1;
+    state.page = page;
     state.total = result.total;
-    renderPhotos(result, { append: true, grouped: wallGrouped() });
+    const have = new Set(state.results.map((r) => r.image_id));
+    const fresh = result.results
+      .slice(loaded - (page - 1) * state.perPage)
+      .filter((r) => !have.has(r.image_id));
+    renderPhotos({ ...result, results: fresh }, { append: true, grouped: wallGrouped() });
     return result;
   } catch (error) {
     if (seq === state.searchSeq) showError(`Could not load more photos: ${error.message}`);

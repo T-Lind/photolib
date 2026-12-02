@@ -32,4 +32,4 @@ def _preload_msvc_runtime() -> None:
 
 _preload_msvc_runtime()
 
-__version__ = "2.0.3"
+__version__ = "2.1.0"
