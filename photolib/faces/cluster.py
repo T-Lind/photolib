@@ -168,7 +168,7 @@ class FaceAssigner:
         self.people: Dict[int, PersonState] = {}
         self._ids: List[int] = []
         self._matrix: Optional[np.ndarray] = None   # (P, dim) stacked centroids
-        self._next_person_id = 0
+        self._reserved_ids: List[int] = []
         self.exemplars = ExemplarCache(library, dim)
         self._load_people()
 
@@ -196,7 +196,6 @@ class FaceAssigner:
                 cover_face_id=(int(r["cover_face_id"])
                                if r["cover_face_id"] is not None else -1),
             )
-        self._next_person_id = (max(self.people) + 1) if self.people else 0
         self._rebuild_matrix()
 
     def _rebuild_matrix(self) -> None:
@@ -232,9 +231,24 @@ class FaceAssigner:
         scored.sort(key=lambda t: t[1], reverse=True)
         return scored
 
+    def _allocate_person_id(self) -> int:
+        """Take a person id from the library-wide counter.
+
+        ``max(existing) + 1`` reused the id of a deleted highest person, and
+        collided with a person created by hand (``PhotoService``) while this
+        assigner held unflushed new people during a long ingest. Ids are
+        reserved in small blocks so a big import does not pay one catalog
+        write per new person.
+        """
+        if not self._reserved_ids:
+            block = 32
+            start = self.library.next_id(PEOPLE, "person_id", count=block)
+            self._reserved_ids = list(range(start, start + block))
+        return self._reserved_ids.pop(0)
+
     def _create_person(self, obs: FaceObservation) -> PersonState:
-        person = PersonState(person_id=self._next_person_id, is_new=True, dirty=True)
-        self._next_person_id += 1
+        person = PersonState(person_id=self._allocate_person_id(),
+                             is_new=True, dirty=True)
         self.people[person.person_id] = person
         return person
 

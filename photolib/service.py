@@ -95,6 +95,8 @@ class PhotoService(LibraryFeatures):
         self._faces = face_backend
         self._model_lock = threading.Lock()
         self._people_cache: Optional[Tuple[int, Dict[int, dict]]] = None
+        self._crop_lookup: Optional[Tuple[int, Any]] = None
+        self._crop_lock = threading.Lock()
 
     # -- lazily-loaded models -------------------------------------------
     @property
@@ -280,6 +282,10 @@ class PhotoService(LibraryFeatures):
         library_size = max(self.index.count, 1)
         selectivity = max(allowed.shape[0] / library_size, 1e-3)
         fetch = int(min(library_size, max(limit, limit / selectivity)))
+        if exclude_image_id is not None:
+            # The query photo is its own nearest hit; fetch one more so
+            # dropping it still leaves ``limit`` results.
+            fetch = min(library_size, fetch + 1)
 
         table = (
             self.library.images.search(np.asarray(vector, dtype=np.float32).tolist())
@@ -660,6 +666,60 @@ class PhotoService(LibraryFeatures):
             "confirmed": bool(r["confirmed"]),
         }
 
+    def face_crop_source(self, face_id: int) -> Tuple[str, Tuple[int, int, int, int]]:
+        """(original path, bbox) for a face crop, without per-request queries.
+
+        The People page asks for hundreds of crops at once. Two LanceDB point
+        queries per crop (face row, then image path) made even cached crops
+        cost ~200 ms each. A face's image and box only change together with
+        an images-table write, so a columnar lookup tied to the browse
+        snapshot's generation stays correct; a face missing from it (written
+        after the snapshot, or unknown) falls back to the point queries.
+        """
+        face_id = int(face_id)
+        face_ids, image_ids, boxes, path_ids, paths = self._face_crop_lookup()
+        pos = int(np.searchsorted(face_ids, face_id))
+        if pos < face_ids.size and face_ids[pos] == face_id:
+            row = int(np.searchsorted(path_ids, image_ids[pos]))
+            if row < path_ids.size and path_ids[row] == image_ids[pos]:
+                return (str(paths[row].as_py()),
+                        tuple(int(v) for v in boxes[pos]))  # type: ignore[return-value]
+        face = self.get_face(face_id)  # NotFound for an unknown face
+        return self.image_path(face["image_id"]), tuple(face["bbox"])  # type: ignore[return-value]
+
+    def _face_crop_lookup(self):
+        self.index.ensure_fresh()
+        generation = self.index.generation
+        cached = self._crop_lookup
+        if cached is not None and cached[0] == generation:
+            return cached[1]
+        with self._crop_lock:
+            cached = self._crop_lookup
+            if cached is not None and cached[0] == generation:
+                return cached[1]
+            images = self.library.images.to_lance().to_table(
+                columns=["image_id", "path"]).sort_by("image_id")
+            faces = self.library.faces.to_lance().to_table(
+                columns=["face_id", "image_id", "x", "y", "w", "h"]
+            ).sort_by("face_id")
+
+            def ints(table, column, dtype):
+                return np.nan_to_num(np.asarray(
+                    table[column].to_numpy(zero_copy_only=False),
+                    dtype=np.float64), nan=0).astype(dtype)
+
+            lookup = (
+                ints(faces, "face_id", np.int64),
+                ints(faces, "image_id", np.int64),
+                np.stack([ints(faces, c, np.int32) for c in ("x", "y", "w", "h")],
+                         axis=1) if faces.num_rows else np.zeros((0, 4), np.int32),
+                ints(images, "image_id", np.int64),
+                # Arrow keeps the paths compact; no per-row Python strings.
+                images["path"].combine_chunks(),
+            )
+            self._crop_lookup = (generation, lookup)
+            return lookup
+
     @catalog.serialized
     def assign_faces(self, face_ids: Sequence[int], person_id: Optional[int],
                      name: Optional[str] = None) -> dict:
@@ -773,22 +833,34 @@ class PhotoService(LibraryFeatures):
         return self.search_faces(detected[0].embedding, limit, min_similarity)
 
     def unassigned_faces(self, limit: int = 120, min_quality: float = 0.3) -> List[dict]:
-        rows = (
-            self.library.faces.search()
-            .where(f"person_id = {UNASSIGNED}")
-            .select(["face_id", "image_id", "x", "y", "w", "h", "quality"])
-            .limit(limit * 4)
-            .to_arrow()
-            .to_pylist()
-        )
-        good = [r for r in rows if float(r["quality"]) >= min_quality]
-        good.sort(key=lambda r: float(r["quality"]), reverse=True)
+        good = self._best_faces(
+            f"person_id = {UNASSIGNED} AND quality >= {float(min_quality)}",
+            ["face_id", "image_id", "x", "y", "w", "h", "quality"], limit)
         return [{
             "face_id": int(r["face_id"]),
             "image_id": int(r["image_id"]),
             "bbox": [int(r["x"]), int(r["y"]), int(r["w"]), int(r["h"])],
             "quality": round(float(r["quality"]), 3),
         } for r in good[:limit]]
+
+    def _best_faces(self, where: str, columns: List[str],
+                    limit: int) -> List[dict]:
+        """The ``limit`` highest-quality faces among *all* matching ``where``.
+
+        Reading a fixed window of rows and sorting only that window returned
+        whichever faces happened to be stored first, not the best ones. Only
+        small scalar columns are read, never the embeddings.
+        """
+        table = self.library.faces.to_lance().to_table(
+            columns=columns, filter=where)
+        if table.num_rows == 0:
+            return []
+        quality = np.nan_to_num(np.asarray(
+            table["quality"].to_numpy(zero_copy_only=False), dtype=np.float64),
+            nan=0.0)
+        face_ids = np.asarray(table["face_id"].to_numpy(zero_copy_only=False))
+        order = np.lexsort((face_ids, -quality))[:limit]
+        return table.take(order).to_pylist()
 
     def person_suggestions(self, person_id: int, limit: int = 60) -> List[dict]:
         self.get_person(person_id)
@@ -799,16 +871,10 @@ class PhotoService(LibraryFeatures):
     def person_faces(self, person_id: int, limit: int = 200) -> List[dict]:
         """A person's faces, best quality first — the person review view."""
         self.get_person(person_id)
-        rows = (
-            self.library.faces.search()
-            .where(f"person_id = {int(person_id)}")
-            .select(["face_id", "image_id", "x", "y", "w", "h",
-                     "quality", "confirmed"])
-            .limit(limit)
-            .to_arrow()
-            .to_pylist()
-        )
-        rows.sort(key=lambda r: float(r["quality"] or 0.0), reverse=True)
+        rows = self._best_faces(
+            f"person_id = {int(person_id)}",
+            ["face_id", "image_id", "x", "y", "w", "h", "quality", "confirmed"],
+            limit)
         return [{
             "face_id": int(r["face_id"]),
             "image_id": int(r["image_id"]),
@@ -1665,8 +1731,10 @@ class PhotoService(LibraryFeatures):
         existing = set(self.album_image_ids(album_id))
         fresh = [int(i) for i in dict.fromkeys(int(i) for i in image_ids)
                  if int(i) not in existing]
-        # Only accept photos the library actually knows.
-        fresh = [i for i in fresh if self.index.row_of(i) is not None]
+        # Only accept photos the library actually knows. One snapshot lookup,
+        # not a freshness check (a table open) per photo.
+        row_map = self.index.row_map()
+        fresh = [i for i in fresh if i in row_map]
         if fresh:
             added_at = now_ms()
             self.library.album_items.add(pa.Table.from_pylist([
@@ -1712,9 +1780,10 @@ class PhotoService(LibraryFeatures):
         centroid /= max(float(np.linalg.norm(centroid)), 1e-12)
 
         allowed = self.index.select(Filters())
-        member_rows = {self.index.row_of(i) for i in member_ids}
-        allowed = np.asarray([r for r in allowed if r not in member_rows],
-                             dtype=np.int64)
+        row_map = self.index.row_map()
+        member_rows = np.asarray(
+            [row_map[i] for i in member_ids if i in row_map], dtype=np.int64)
+        allowed = allowed[~np.isin(allowed, member_rows)]
         rows_found, scores = self._vector_rows(centroid, allowed, limit=limit)
         results = self.hydrate(self.index.ids_of(rows_found[:limit]))
         for item, score in zip(results, scores[:limit]):

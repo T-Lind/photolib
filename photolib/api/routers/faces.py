@@ -118,13 +118,14 @@ def get_face_crop(face_id: int, request: Request,
                   service: PhotoService = Depends(get_service)):
     """The cropped face, cut from the original photo and cached on first view."""
     try:
-        face = service.get_face(face_id)
-        source = service.image_path(face["image_id"])
+        # In-memory lookup: the People page requests hundreds of crops at
+        # once, and two LanceDB point queries each made cached crops slow.
+        source, bbox = service.face_crop_source(face_id)
     except Exception as exc:
         raise translate_errors(exc)
 
     try:
-        path = service.thumbs.get_face_crop(face_id, source, tuple(face["bbox"]))
+        path = service.thumbs.get_face_crop(face_id, source, bbox)
     except FileNotFoundError:
         raise HTTPException(status_code=410, detail="Original file is missing")
     except Exception as exc:

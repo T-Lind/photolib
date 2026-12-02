@@ -499,3 +499,58 @@ def test_near_location_filter(client, indexed_service):
     wide = client.post(f"{API}/search", json={
         "near_lat": 30.6280, "near_lon": -96.3344, "near_km": 500}).json()
     assert {here, near, far} <= {r["image_id"] for r in wide["results"]}
+
+
+def test_cached_face_crop_skips_the_face_and_image_point_queries(
+        client, indexed_service, monkeypatch):
+    from photolib.db import Library
+
+    person = client.get(f"{API}/people").json()[0]
+    url = f"{API}/faces/{person['cover_face_id']}/crop"
+    first = client.get(url)
+    assert first.status_code == 200
+
+    # The People page requests hundreds of crops at once; each used to run
+    # a faces-table point query plus an images-table path query.
+    face_reads = []
+    faces_property = Library.faces
+    monkeypatch.setattr(Library, "faces", property(
+        lambda self: (face_reads.append(1), faces_property.fget(self))[1]))
+
+    def no_point_query(*args, **kwargs):
+        raise AssertionError("cached crop ran a point query")
+
+    monkeypatch.setattr(indexed_service, "get_face", no_point_query)
+    monkeypatch.setattr(indexed_service, "_image_row", no_point_query)
+    for _ in range(3):
+        again = client.get(url)
+        assert again.status_code == 200
+        assert again.content == first.content
+    assert face_reads == []
+
+
+def test_face_crop_lookup_keeps_freshness_404_and_410(client, indexed_service):
+    import os
+
+    assert client.get(f"{API}/faces/999999/crop").status_code == 404
+
+    face_id = client.get(f"{API}/people").json()[0]["cover_face_id"]
+    url = f"{API}/faces/{face_id}/crop"
+    assert client.get(url).status_code == 200
+    crop = indexed_service.thumbs.face_path(face_id)
+    source = indexed_service.image_path(
+        indexed_service.get_face(face_id)["image_id"])
+
+    # A source edited after the crop was cached regenerates it.
+    old = os.path.getmtime(source) - 60
+    os.utime(crop, (old, old))
+    assert client.get(url).status_code == 200
+    assert crop.stat().st_mtime > old
+
+    # No cached crop and no original: still a 410, not a 500.
+    crop.unlink()
+    os.replace(source, source + ".away")
+    try:
+        assert client.get(url).status_code == 410
+    finally:
+        os.replace(source + ".away", source)

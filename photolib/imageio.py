@@ -251,19 +251,26 @@ def open_image(path: os.PathLike | str, target: Optional[Tuple[int, int]] = None
     if is_video(path):
         return _video_poster(path)
     register_heif()
-    img = Image.open(path)
+    source = Image.open(path)
+    img = source
     try:
         if target is not None:
             # No-op for non-JPEG formats.
-            img.draft("RGB", target)
-        img = ImageOps.exif_transpose(img) or img
+            source.draft("RGB", target)
+        img = ImageOps.exif_transpose(source) or source
         if img.mode != "RGB":
             img = img.convert("RGB")
         img.load()
-        return img
     except Exception:
         img.close()
+        source.close()
         raise
+    if img is not source:
+        # The caller closes only the returned copy. Multi-frame files (MPO
+        # camera JPEGs, GIF, TIFF) keep their handle open after loading, so
+        # release the original here instead of leaving it to the GC.
+        source.close()
+    return img
 
 
 def read_size(path: os.PathLike | str) -> Tuple[int, int]:

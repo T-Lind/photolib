@@ -67,6 +67,16 @@ class SpaStaticFiles(StaticFiles):
     """
 
     async def get_response(self, path: str, scope):
+        response = await self._resolve(path, scope)
+        # The UI's files keep fixed names across releases. Without an explicit
+        # policy the webview caches them heuristically, so after an upgrade it
+        # can pair a new index.html with last version's app.js. Revalidating
+        # is a cheap local ETag check.
+        if response is not None and response.status_code in (200, 304):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    async def _resolve(self, path: str, scope):
         try:
             response = await super().get_response(path, scope)
             # With html=True, StaticFiles *returns* its own 404.html rather

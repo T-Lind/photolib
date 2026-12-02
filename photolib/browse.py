@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import threading
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -74,6 +74,9 @@ class LibraryIndex:
         self._ocr_handle = None
         self._ocr_version: Optional[int] = None
         self._built = False
+        # Bumped on every rebuild, so caches derived from the images table
+        # (e.g. face-crop lookups) can tell when their snapshot is stale.
+        self.generation = 0
 
         self.image_ids = np.zeros(0, dtype=np.int64)
         self.taken_ts = np.zeros(0, dtype=np.float64)     # NaN = unknown date
@@ -176,6 +179,7 @@ class LibraryIndex:
 
         self._version = version
         self._built = True
+        self.generation += 1
 
     def _load_ocr(self, n: int) -> None:
         """Attach extracted text to image rows. Absent table = no text."""
@@ -283,9 +287,9 @@ class LibraryIndex:
             # match every date filter.
             mask &= dated
             if filters.start_date is not None:
-                mask &= self.taken_ts >= filters.start_date.timestamp()
+                mask &= self.taken_ts >= _epoch(filters.start_date)
             if filters.end_date is not None:
-                mask &= self.taken_ts <= filters.end_date.timestamp()
+                mask &= self.taken_ts <= _epoch(filters.end_date)
 
         if filters.people_ids:
             people_mask = np.zeros(n, dtype=bool) if filters.people_mode != "all" \
@@ -397,6 +401,19 @@ class LibraryIndex:
         return [(str(v), int(c)) for v, c in zip(values, counts)]
 
 
+def _epoch(value: datetime) -> float:
+    """POSIX seconds on the same scale as the stored capture dates.
+
+    Capture dates are timezone-free wall-clock times, and Arrow turns them
+    into numbers as if they were UTC. A naive filter bound must be read the
+    same way; ``datetime.timestamp()`` would apply this PC's timezone and
+    shift every date range by the local UTC offset.
+    """
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.timestamp()
+
+
 def _timestamps(column) -> np.ndarray:
     """Arrow timestamp column -> float64 POSIX seconds, NaN where null."""
     values = column.to_numpy(zero_copy_only=False)
@@ -413,7 +430,7 @@ def _timestamps(column) -> np.ndarray:
         if v is None:
             continue
         try:
-            out[i] = v.timestamp()
+            out[i] = _epoch(v)
         except Exception:
             continue
     return out

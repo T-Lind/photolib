@@ -291,3 +291,43 @@ def test_stats_reflect_the_library(indexed_service):
 def test_empty_library_reports_not_ready(service):
     assert service.stats() == {"ready": False, "total_images": 0,
                                "total_people": 0, "total_faces": 0}
+
+
+@pytest.fixture
+def non_utc_timezone(monkeypatch):
+    """Run under a UTC-6 local zone where the platform allows switching."""
+    import time
+
+    if not hasattr(time, "tzset"):
+        yield  # Windows: the developer machine's own zone applies.
+        return
+    monkeypatch.setenv("TZ", "America/Chicago")
+    time.tzset()
+    yield
+    monkeypatch.delenv("TZ")
+    time.tzset()
+
+
+def test_date_filter_bounds_use_wall_clock_not_local_timezone(
+        indexed_service, non_utc_timezone):
+    # Capture dates are timezone-free wall-clock values. A naive bound such
+    # as the UI's "2020-01-03T00:00:00" must not be shifted by the PC's UTC
+    # offset, or a single-day range misses photos taken that day.
+    page = indexed_service.search(
+        None,
+        Filters(start_date=datetime(2020, 1, 3),
+                end_date=datetime(2020, 1, 3, 23, 59, 59)),
+        sort="date_desc")
+
+    assert _names(page) == ["birthday-cake-candles-20200103.jpg"]
+
+
+def test_similar_images_fills_the_requested_limit(indexed_service):
+    target = indexed_service.search(None, Filters()).results[0]["image_id"]
+
+    # The query photo is the top ANN hit and is dropped; it must not cost
+    # the caller one of the results they asked for.
+    for limit in (3, 7):
+        similar = indexed_service.similar_images(target, limit=limit)
+        assert len(similar) == limit
+        assert target not in {r["image_id"] for r in similar}

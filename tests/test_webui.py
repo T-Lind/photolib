@@ -73,6 +73,13 @@ def test_static_assets_are_served(web_client):
     assert "console.log" in response.text
 
 
+def test_ui_files_are_revalidated_so_upgrades_never_mix_versions(web_client):
+    for path in ("/", "/_next/static/app.js", "/whatever/deep/route"):
+        response = web_client.get(path)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-cache", path
+
+
 def test_missing_asset_is_a_404_not_the_shell(web_client):
     """An absent .js must fail loudly, not silently return HTML."""
     response = web_client.get("/_next/static/missing.js")

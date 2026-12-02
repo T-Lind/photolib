@@ -370,3 +370,66 @@ def test_recluster_preserves_confirmed_identities(indexed_service):
 
     names = {p["person_id"]: p["name"] for p in indexed_service.list_people()}
     assert names.get(person["person_id"]) == "Alice Confirmed"
+
+
+def _storage_order_face_ids(service, where):
+    table = service.library.faces.to_lance().to_table(
+        columns=["face_id"], filter=where)
+    return [int(i) for i in table["face_id"].to_pylist()]
+
+
+def test_unassigned_review_queue_is_best_first_across_all_faces(indexed_service):
+    service = indexed_service
+    service.library.faces.update(where="face_id >= 0",
+                                 values={"person_id": UNASSIGNED, "quality": 0.5})
+    best = _storage_order_face_ids(service, "face_id >= 0")[-1]
+    service.library.faces.update(where=f"face_id = {best}",
+                                 values={"quality": 0.99})
+
+    # A fixed read window followed by a sort returned whichever faces were
+    # stored first; the best face was never reached once it fell outside it.
+    assert [f["face_id"] for f in service.unassigned_faces(limit=1)] == [best]
+    assert service.unassigned_faces(limit=50, min_quality=0.6) == [
+        f for f in service.unassigned_faces(limit=1)]
+
+
+def test_person_faces_returns_their_best_faces_first(indexed_service):
+    service = indexed_service
+    person = next(p for p in service.list_people() if p["face_count"] >= 2)
+    where = f"person_id = {person['person_id']}"
+    service.library.faces.update(where=where, values={"quality": 0.5})
+    best = _storage_order_face_ids(service, where)[-1]
+    service.library.faces.update(where=f"face_id = {best}",
+                                 values={"quality": 0.99})
+
+    assert [f["face_id"] for f in service.person_faces(
+        person["person_id"], limit=1)] == [best]
+
+
+def test_new_people_never_collide_with_or_reuse_person_ids(indexed_service):
+    service = indexed_service
+    library = service.library
+
+    # An ingest job's assigner holds a not-yet-flushed new person while the
+    # user creates one by hand. Both used to be handed the same id.
+    assigner = FaceAssigner(library, dim=32, match_threshold=0.6,
+                            strong_threshold=0.8)
+    stranger = _observe(10_000, "erin", 50_000)
+    assigner.assign([stranger])
+    manual = service._create_person("Made by hand")
+    assigner.flush()
+
+    ids = library.people.to_lance().to_table(
+        columns=["person_id"])["person_id"].to_pylist()
+    assert len(ids) == len(set(ids))
+    assert stranger.person_id != manual
+
+    # Deleting the highest id must not hand that id to the next new person.
+    top = max(ids)
+    service.delete_person(top)
+    later = FaceAssigner(library, dim=32, match_threshold=0.6,
+                         strong_threshold=0.8)
+    newcomer = _observe(10_001, "frank", 50_001)
+    later.assign([newcomer])
+    later.flush()
+    assert newcomer.person_id > top
