@@ -104,3 +104,27 @@ def test_album_pages_reach_every_photo_beyond_500(client, indexed_service, monke
 def test_album_pagination_validates_bounds(client):
     for params in ({"page": 0}, {"per_page": 0}, {"per_page": 201}):
         assert client.get(f"{API}/albums/0", params=params).status_code == 422
+
+
+def test_album_membership_checks_freshness_once_not_per_photo(indexed_service,
+                                                             monkeypatch):
+    # Each freshness check opens the images table; doing one per photo made
+    # adding a few hundred photos (or suggesting for a big album) take seconds.
+    service = indexed_service
+    ids = service.index.ids_of(service.index.select(
+        __import__("photolib.browse", fromlist=["Filters"]).Filters()))
+    album_id = service.create_album("All")["album_id"]
+    checks = []
+    original = service.index.ensure_fresh
+    monkeypatch.setattr(service.index, "ensure_fresh",
+                        lambda: (checks.append(1), original())[1])
+
+    assert service.add_album_items(album_id, ids + [99_999])["added"] == len(ids)
+    assert len(checks) <= 2
+
+    checks.clear()
+    service.remove_album_items(album_id, ids[-2:])
+    checks.clear()
+    suggested = service.album_suggestions(album_id, limit=5)
+    assert {s["image_id"] for s in suggested} <= set(ids[-2:])
+    assert len(checks) <= 8

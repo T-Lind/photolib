@@ -234,3 +234,23 @@ def test_burst_comparison_keeps_all_originals(indexed_service):
     assert {a["image_id"], b["image_id"]}.issubset({r["image_id"] for r in burst["images"]})
     assert service.library.images.count_rows(None) == 8
     assert Path(a["path"]).exists() and Path(b["path"]).exists()
+
+
+def test_full_library_quality_ranking_reads_quality_once(indexed_service, monkeypatch):
+    service = indexed_service
+    real = service.index.ids_of(service.index.select(Filters()))
+    person = next(p for p in service.list_people() if p["photo_count"] >= 2)
+    expected = service.quality_scores(real, [person["person_id"]])
+
+    calls = []
+    original = quality.get
+    monkeypatch.setattr(quality, "get", lambda library, ids=None: (
+        calls.append(ids), original(library, ids))[1])
+    # A "best quality" browse of a big library scores every photo. That
+    # used to be one full quality-table scan per 4096-photo chunk.
+    many = list(range(100_000, 105_000)) + real
+    scores = service.quality_scores(many, [person["person_id"]])
+
+    assert len(calls) == 1
+    assert {i: scores[i] for i in real} == expected
+    assert scores[100_000]["quality_score"] is None

@@ -39,8 +39,10 @@ and organize albums in a desktop app built for real family libraries of
   moved folder or changed drive letter.
 - **Curation** — favorites, 0–5 star ratings, saved searches, albums, and a
   checksummed backup containing exact confirmed face assignments.
-- **Comfortable browsing** — compact controls, visible active filters, adjustable
-  thumbnail sizes, and paginated albums with continuous viewer navigation.
+- **Comfortable browsing** — a justified photo wall that keeps every photo's
+  shape, month headers, endless scrolling, adjustable row height, sidebar
+  shortcuts for favorites, videos, unnamed faces and albums, and a full-screen
+  viewer with a details panel and keyboard rating (F, 1–5).
 
 ![Photolib people view](docs/images/photolib-people.png)
 

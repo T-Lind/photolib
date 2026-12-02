@@ -100,7 +100,7 @@ function initBrowseControls() {
   const storedSize = Number(localStorage.getItem("photolib.gridSize"));
   if (storedSize >= 140 && storedSize <= 300) $("gridSize").value = String(storedSize);
   const resize = () => {
-    document.documentElement.style.setProperty("--grid-size", `${$("gridSize").value}px`);
+    document.documentElement.style.setProperty("--row-h", `${$("gridSize").value}px`);
     localStorage.setItem("photolib.gridSize", $("gridSize").value);
   };
   $("gridSize").addEventListener("input", resize);
@@ -131,6 +131,50 @@ function renderFilterSummary() {
   $("filtersButton").textContent = labels.length ? `Filters (${labels.length})` : "Filters";
   $("filterSummary").textContent = labels.join(" · ");
   $("filterSummary").classList.toggle("hidden", !labels.length);
+  markTimeline();
+  renderSideFilters();
+}
+
+// ---------------------------------------------------------------------------
+// Sidebar: quick filters, album shortcuts, library counts
+// ---------------------------------------------------------------------------
+
+function renderSideFilters() {
+  const photos = state.view === "photos";
+  $("navFavorites").setAttribute("aria-pressed", String(photos && $("favoritesOnly").checked));
+  $("navVideos").setAttribute("aria-pressed", String(photos && $("mediaFilter").value === "video"));
+  $("navUntagged").setAttribute("aria-pressed", String(photos && state.untaggedOnly));
+}
+
+function toggleQuickFilter(kind) {
+  const wasPhotos = state.view === "photos";
+  setView("photos");
+  if (kind === "favorites") {
+    $("favoritesOnly").checked = !(wasPhotos && $("favoritesOnly").checked);
+  } else if (kind === "videos") {
+    $("mediaFilter").value = wasPhotos && $("mediaFilter").value === "video" ? "" : "video";
+  } else if (kind === "untagged") {
+    state.untaggedOnly = !(wasPhotos && state.untaggedOnly);
+    renderSelectedPeople();
+  }
+  state.savedFilterExtras = {};
+  search(1);
+}
+
+function renderSideAlbums() {
+  const albums = state.albums.slice(0, 12);
+  $("navAlbumsCount").textContent = state.albums.length ? String(state.albums.length) : "";
+  $("sideAlbums").classList.toggle("hidden", !albums.length);
+  const openId = state.view === "albums" && !$("albumDetail").classList.contains("hidden")
+    ? state.currentAlbum?.album_id : null;
+  $("sideAlbumList").innerHTML = albums.map((album) => `
+    <button class="side-link ${album.album_id === openId ? "active" : ""}" type="button" data-album-id="${album.album_id}" title="${escapeHtml(album.name)}">
+      ${album.cover_image_id >= 0
+        ? `<img class="side-album-thumb" loading="lazy" src="${API}/images/${album.cover_image_id}/thumbnail?size=small&format=webp" alt="">`
+        : '<span class="side-album-thumb" aria-hidden="true"></span>'}
+      <span class="side-album-name">${escapeHtml(album.name)}</span>
+      <span class="side-album-count mono">${album.photo_count}</span>
+    </button>`).join("");
 }
 
 // ---------------------------------------------------------------------------
@@ -161,12 +205,15 @@ function endLoad() {
   if (!state.loadCount) $("loadStrip").classList.remove("on");
 }
 
-function skeletonGrid(count = 12) {
+// Unexposed frames in the shapes real photos come in, so the wall doesn't
+// jump when the first page lands.
+const SKELETON_RATIOS = [1.5, 0.75, 1.33, 1, 1.78, 0.8, 1.5, 1.33, 0.75, 1.5, 1, 1.78];
+function skeletonGrid(count = 18) {
   let tiles = "";
   for (let i = 0; i < count; i++) {
-    tiles += `<div class="photo skeleton"><span class="frame-no mono">${String(i + 1).padStart(3, "0")}</span></div>`;
+    tiles += `<div class="photo skeleton" style="--ar:${SKELETON_RATIOS[i % SKELETON_RATIOS.length]}"><span class="frame-no mono">${String(i + 1).padStart(3, "0")}</span></div>`;
   }
-  return tiles;
+  return `<div class="wall-section">${tiles}</div>`;
 }
 
 function skeletonPeople(count = 10) {
@@ -253,6 +300,7 @@ function faceCropUrl(faceId) {
 async function refreshHealth() {
   const health = await request("/health");
   state.ready = Boolean(health.ready);
+  document.body.classList.toggle("setup", !state.ready);
   $("librarySection").classList.toggle("hidden", !state.ready);
   $("setupHero").classList.toggle("hidden", state.ready);
   $("managePanel").classList.toggle("hidden", state.ready);
@@ -434,6 +482,9 @@ function setView(view) {
     $(id).classList.toggle("active", view === name);
     $(id).setAttribute("aria-selected", String(view === name));
   }
+  renderSideFilters();
+  renderSideAlbums();
+  if (view !== "photos") window.scrollTo({ top: 0 });
   if (view === "people") loadPeopleView();
   if (view === "albums") loadAlbumsView();
   if (view === "manage") loadManageView();
@@ -653,6 +704,26 @@ function clearFilters() {
   search(1);
 }
 
+function searchBody(page) {
+  const query = $("searchInput").value.trim();
+  const sort = $("sortSelect").value;
+  return {
+    query: query || null,
+    ...currentFilters(),
+    ...state.savedFilterExtras,
+    sort,
+    seed: sort === "random" ? state.randomSeed : null,
+    page,
+    per_page: state.perPage,
+  };
+}
+
+// Month headers only make sense when the wall is in date order.
+function wallGrouped() {
+  return ["date_desc", "date_asc"].includes($("sortSelect").value)
+    || (!$("searchInput").value.trim() && $("sortSelect").value === "relevance");
+}
+
 async function search(page = 1, { keepPanel = false } = {}) {
   clearError();
   renderFilterSummary();
@@ -660,43 +731,30 @@ async function search(page = 1, { keepPanel = false } = {}) {
   // A newer search supersedes this one; if it finishes first, this response
   // must not overwrite the grid with stale results.
   const seq = ++state.searchSeq;
-  state.page = page;
+  state.page = 1;
+  state.hasMore = false;
   state.similarTo = null;
   clearImageQuery();
   $("similarBanner").classList.add("hidden");
   $("photoGrid").innerHTML = skeletonGrid();
+  $("gridEnd").classList.add("hidden");
   const query = $("searchInput").value.trim();
-  const sort = $("sortSelect").value;
-  if (sort === "random") {
-    // One seed per shuffle session so pages stay consistent; picking
-    // "Shuffle" again (page 1) draws a fresh order.
-    if (page === 1 || state.randomSeed == null) {
-      state.randomSeed = Math.floor(Math.random() * 2 ** 31);
-    }
+  if ($("sortSelect").value === "random") {
+    // One seed per shuffle session so later pages stay consistent; a fresh
+    // search draws a new order.
+    state.randomSeed = Math.floor(Math.random() * 2 ** 31);
   } else {
     state.randomSeed = null;
   }
   startLoad();
   try {
-    const result = await request("/search", {
-      method: "POST",
-      body: JSON.stringify({
-        query: query || null,
-        ...currentFilters(),
-        ...state.savedFilterExtras,
-        sort,
-        seed: sort === "random" ? state.randomSeed : null,
-        page,
-        per_page: state.perPage,
-      }),
-    });
+    const result = await request("/search", { method: "POST", body: JSON.stringify(searchBody(1)) });
     if (seq !== state.searchSeq) return;
     state.total = result.total;
+    state.tookMs = result.took_ms;
     rememberSearch(query);
-    renderPhotos(result);
-    const took = result.took_ms ? ` · ${Math.round(result.took_ms)} MS` : "";
-    $("resultCount").textContent =
-      `${result.total.toLocaleString()} ${result.total === 1 ? "PHOTO" : "PHOTOS"}${took}`;
+    renderPhotos(result, { grouped: wallGrouped() });
+    if (state.view === "photos" && window.scrollY > 0) window.scrollTo({ top: 0 });
   } catch (error) {
     if (seq !== state.searchSeq) return;
     $("photoGrid").innerHTML = "";
@@ -706,14 +764,82 @@ async function search(page = 1, { keepPanel = false } = {}) {
   }
 }
 
+// Infinite scroll: the next page is appended when the end of the wall comes
+// within a screen or so of the viewport.
+async function loadMore() {
+  if (state.loadingMore || !state.hasMore) return null;
+  const seq = state.searchSeq;
+  state.loadingMore = true;
+  updateGridEnd();
+  try {
+    // Page from what is actually loaded, not a page counter: trashing photos
+    // from the wall shifts the server's ordering left, and a counter would
+    // skip exactly that many photos.
+    const loaded = state.results.length;
+    const page = Math.floor(loaded / state.perPage) + 1;
+    const result = await request("/search", {
+      method: "POST", body: JSON.stringify(searchBody(page)),
+    });
+    if (seq !== state.searchSeq) return null;
+    state.page = page;
+    state.total = result.total;
+    const have = new Set(state.results.map((r) => r.image_id));
+    const fresh = result.results
+      .slice(loaded - (page - 1) * state.perPage)
+      .filter((r) => !have.has(r.image_id));
+    renderPhotos({ ...result, results: fresh }, { append: true, grouped: wallGrouped() });
+    return result;
+  } catch (error) {
+    if (seq === state.searchSeq) showError(`Could not load more photos: ${error.message}`);
+    state.hasMore = false;
+    return null;
+  } finally {
+    state.loadingMore = false;
+    updateGridEnd();
+    // The observer only fires on changes; if the end is still on screen
+    // (a tall monitor, small thumbnails) keep filling.
+    if (seq === state.searchSeq && state.hasMore && gridEndNearViewport()) setTimeout(loadMore, 0);
+  }
+}
+
+function gridEndNearViewport() {
+  const end = $("gridEnd");
+  // A hidden view reports a zero rect, which would read as "on screen" and
+  // page through the whole library in the background.
+  if (state.view !== "photos" || !end.getClientRects().length) return false;
+  return end.getBoundingClientRect().top < window.innerHeight + 1200;
+}
+
+function updateGridEnd() {
+  const end = $("gridEnd");
+  const count = state.results.length;
+  end.classList.toggle("loading", state.hasMore);
+  if (!count) {
+    end.classList.add("hidden");
+    return;
+  }
+  end.classList.remove("hidden");
+  end.textContent = state.hasMore
+    ? `LOADING ${count.toLocaleString()} OF ${state.total.toLocaleString()}…`
+    : state.similarTo ? `${count.toLocaleString()} SIMILAR` : `${count.toLocaleString()} OF ${state.total.toLocaleString()} · END`;
+}
+
+function updateResultCount() {
+  if (state.similarTo) return;
+  const took = state.tookMs ? ` · ${Math.round(state.tookMs)} MS` : "";
+  $("resultCount").textContent =
+    `${state.total.toLocaleString()} ${state.total === 1 ? "PHOTO" : "PHOTOS"}${took}`;
+}
+
 async function showSimilar(imageId, filename) {
   clearError();
   setView("photos");
   const seq = ++state.searchSeq;
+  state.hasMore = false;
   $("photoGrid").innerHTML = skeletonGrid();
   startLoad();
   try {
-    const body = await request(`/images/${imageId}/similar?limit=48`);
+    const body = await request(`/images/${imageId}/similar?limit=96`);
     if (seq !== state.searchSeq) return;
     state.similarTo = { image_id: imageId, filename };
     setImageQuery({
@@ -723,9 +849,10 @@ async function showSimilar(imageId, filename) {
     renderSelectedPeople();
     $("similarText").textContent = `Photos that look like ${filename || "the selected photo"}.`;
     $("similarBanner").classList.remove("hidden");
+    state.total = body.results.length;
     renderPhotos({ results: body.results, total: body.results.length, page: 1, per_page: state.perPage });
     $("resultCount").textContent = `${body.results.length.toLocaleString()} SIMILAR`;
-    $("pager").classList.add("hidden");
+    window.scrollTo({ top: 0 });
   } catch (error) {
     $("photoGrid").innerHTML = "";
     showError(`Similar search failed: ${error.message}`);
@@ -734,12 +861,7 @@ async function showSimilar(imageId, filename) {
   }
 }
 
-function browsePerson(personId) {
-  setView("photos");
-  closePerson();
-  closePhoto();
-  // Show this person's whole library, not whatever filters were left over —
-  // a stale date or favorites filter otherwise makes them look missing.
+function resetFilterControls() {
   $("searchInput").value = "";
   $("dateFrom").value = "";
   $("dateTo").value = "";
@@ -751,6 +873,16 @@ function browsePerson(personId) {
   state.untaggedOnly = false;
   state.near = null;
   state.savedFilterExtras = {};
+  state.selectedPeople = [];
+}
+
+function browsePerson(personId) {
+  setView("photos");
+  closePerson();
+  closePhoto();
+  // Show this person's whole library, not whatever filters were left over —
+  // a stale date or favorites filter otherwise makes them look missing.
+  resetFilterControls();
   state.selectedPeople = [Number(personId)];
   renderSelectedPeople();
   $("sortSelect").value = "date_desc";
@@ -758,42 +890,127 @@ function browsePerson(personId) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-function renderPhotos(result) {
-  const grid = $("photoGrid");
-  state.selectionAnchor = -1;
-  state.results = result.results;
-  if (!result.results.length) {
-    grid.innerHTML = '<div class="empty">No photos matched. Broaden the description, widen the dates, or remove a person filter.</div>';
-  } else {
-    const offset = (result.page - 1) * result.per_page;
-    grid.innerHTML = result.results.map((photo, i) => `
-      <button class="photo ${state.selection.has(photo.image_id) ? "selected" : ""}" data-image-id="${photo.image_id}" data-index="${i}" data-filename="${escapeHtml(photo.filename || "")}" aria-label="Open ${escapeHtml(photo.filename || "photo")}">
-        <img loading="lazy" src="${API}/images/${photo.image_id}/thumbnail?size=grid&format=webp" alt="${escapeHtml(photo.filename || "Photo")}">
-        <span class="select-check" title="Select (Ctrl-click works too, Shift-click for a range)">✓</span>
-        <span class="frame-no mono">${String(offset + i + 1).padStart(3, "0")}</span>
-        ${videoBadge(photo)}
-        ${(photo.favorite || photo.rating) ? `<span class="curation-badge">${photo.favorite ? "♥ " : ""}${"★".repeat(photo.rating || 0)}</span>` : ""}
-        <span class="photo-meta mono">
-          <span>${escapeHtml(formatDate(photo.taken_at))}</span>
-          <span>${photo.face_count ? `${photo.face_count}👤` : ""}</span>
-        </span>
-        ${photo.text_match ? '<span class="score mono text-hit" title="The query matched text inside this image">TEXT</span>'
-          : typeof photo.score === "number" ? `<span class="score mono" title="Match strength">${Math.round(photo.score * 100)}</span>` : ""}
-      </button>
-    `).join("");
-    grid.querySelectorAll(".photo").forEach((button) => {
-      button.addEventListener("click", (event) => {
-        if (handleSelectClick(event, button, "photos",
-            (i) => state.results[i]?.image_id)) return;
-        openPhoto(Number(button.dataset.imageId), button.dataset.filename);
-      });
-    });
+// Aspect ratio for the justified wall, clamped so a panorama or a sliver of
+// a screenshot can't take over a whole row.
+function photoAspect(photo) {
+  const w = Number(photo?.width), h = Number(photo?.height);
+  if (!(w > 0 && h > 0)) return 1;
+  return Math.min(2.6, Math.max(0.55, w / h));
+}
+
+function monthKey(photo) {
+  return photo.taken_at ? String(photo.taken_at).slice(0, 7) : "undated";
+}
+
+function monthLabel(key) {
+  if (key === "undated") return "No date";
+  const [y, m] = key.split("-").map(Number);
+  const date = new Date(y, m - 1, 1);
+  return Number.isNaN(date.valueOf()) ? key
+    : date.toLocaleDateString(undefined, { year: "numeric", month: "long" });
+}
+
+function photoTileHtml(photo, index) {
+  return `
+    <button class="photo ${state.selection.has(photo.image_id) ? "selected" : ""}" style="--ar:${photoAspect(photo).toFixed(3)}" data-image-id="${photo.image_id}" data-index="${index}" data-filename="${escapeHtml(photo.filename || "")}" aria-label="Open ${escapeHtml(photo.filename || "photo")}">
+      <img loading="lazy" decoding="async" src="${API}/images/${photo.image_id}/thumbnail?size=grid&format=webp" alt="">
+      <span class="select-check" title="Select (Ctrl-click works too, Shift-click for a range)">✓</span>
+      <span class="frame-no mono">${String(index + 1).padStart(3, "0")}</span>
+      ${videoBadge(photo)}
+      ${(photo.favorite || photo.rating) ? `<span class="curation-badge">${photo.favorite ? "♥ " : ""}${"★".repeat(photo.rating || 0)}</span>` : ""}
+      <span class="photo-meta mono">
+        <span>${escapeHtml(formatDate(photo.taken_at))}</span>
+        <span>${photo.face_count ? `${photo.face_count} ${photo.face_count === 1 ? "FACE" : "FACES"}` : ""}</span>
+      </span>
+      ${photo.text_match ? '<span class="score mono text-hit" title="The query matched text inside this image">TEXT</span>'
+        : typeof photo.score === "number" ? `<span class="score mono" title="Match strength">${Math.round(photo.score * 100)}</span>` : ""}
+    </button>`;
+}
+
+function newWallSection(grid, key) {
+  if (key != null) {
+    const head = document.createElement("div");
+    head.className = "wall-month";
+    head.dataset.month = key;
+    head.innerHTML = `<h3>${escapeHtml(monthLabel(key))}</h3>`;
+    grid.appendChild(head);
   }
-  const pages = Math.max(1, Math.ceil(result.total / result.per_page));
-  $("pageLabel").textContent = `PAGE ${result.page} / ${pages}`;
-  $("prevPage").disabled = result.page <= 1;
-  $("nextPage").disabled = result.page >= pages;
-  $("pager").classList.toggle("hidden", result.total <= result.per_page);
+  const section = document.createElement("div");
+  section.className = "wall-section";
+  if (key != null) section.dataset.month = key;
+  grid.appendChild(section);
+  return section;
+}
+
+function renderPhotos(result, { append = false, grouped = false } = {}) {
+  const grid = $("photoGrid");
+  if (!append) {
+    state.selectionAnchor = -1;
+    state.results = [];
+    grid.innerHTML = "";
+  }
+  const start = state.results.length;
+  state.results.push(...result.results);
+  state.hasMore = !state.similarTo && state.results.length < result.total && result.results.length > 0;
+  if (!state.results.length) {
+    grid.innerHTML = '<div class="empty"><strong>No photos matched.</strong>Broaden the description, widen the dates, or remove a person filter.</div>';
+  } else {
+    let section = grid.lastElementChild?.classList.contains("wall-section") ? grid.lastElementChild : null;
+    let html = "";
+    const flush = () => { if (html && section) section.insertAdjacentHTML("beforeend", html); html = ""; };
+    result.results.forEach((photo, i) => {
+      const key = grouped ? monthKey(photo) : null;
+      if (!section || (grouped && section.dataset.month !== key)) {
+        flush();
+        section = newWallSection(grid, key);
+      }
+      html += photoTileHtml(photo, start + i);
+    });
+    flush();
+  }
+  updateResultCount();
+  updateGridEnd();
+}
+
+function bindWallClicks(grid, scope, idAt) {
+  grid.addEventListener("click", (event) => {
+    const tile = event.target.closest(".photo[data-image-id]");
+    if (!tile || !grid.contains(tile) || event.target.closest(".album-remove")) return;
+    if (handleSelectClick(event, tile, scope, idAt)) return;
+    openPhoto(Number(tile.dataset.imageId), tile.dataset.filename || "");
+  });
+}
+
+// Remove trashed photos from the loaded wall in place, so the scroll position
+// and everything already loaded survive.
+function dropFromWall(ids) {
+  const gone = new Set(ids);
+  if (!gone.size) return;
+  const before = state.results.length;
+  state.results = state.results.filter((r) => !gone.has(r.image_id));
+  state.total = Math.max(0, state.total - (before - state.results.length));
+  const grid = $("photoGrid");
+  grid.querySelectorAll(".photo[data-image-id]").forEach((tile) => {
+    if (gone.has(Number(tile.dataset.imageId))) tile.remove();
+  });
+  grid.querySelectorAll(".photo[data-image-id]").forEach((tile, i) => {
+    tile.dataset.index = String(i);
+    const frame = tile.querySelector(".frame-no");
+    if (frame) frame.textContent = String(i + 1).padStart(3, "0");
+  });
+  grid.querySelectorAll(".wall-section").forEach((section) => {
+    if (section.querySelector(".photo")) return;
+    const head = section.previousElementSibling;
+    if (head?.classList.contains("wall-month")) head.remove();
+    section.remove();
+  });
+  state.selectionAnchor = -1;
+  if (!state.results.length && !state.hasMore) {
+    grid.innerHTML = '<div class="empty"><strong>Nothing left here.</strong>Everything in this view was moved to the Recycle Bin.</div>';
+  }
+  updateResultCount();
+  updateGridEnd();
+  if (state.hasMore && gridEndNearViewport()) loadMore();
 }
 
 // ---------------------------------------------------------------------------
@@ -816,7 +1033,10 @@ function handleSelectClick(event, tile, scope, idAt) {
     reflectSelection();
     return true;
   }
-  if (event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest(".select-check")) {
+  // Once something is selected in this grid, a plain click keeps selecting
+  // instead of opening the viewer — the usual "selection mode".
+  const selecting = state.selection.size > 0 && state.selectionScope === scope;
+  if (selecting || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest(".select-check")) {
     if (state.selectionScope !== scope && state.selection.size) {
       state.selection.clear();  // picks from two different grids never mix
     }
@@ -837,6 +1057,7 @@ function reflectSelection() {
       state.selection.has(Number(tile.dataset.imageId)));
   });
   const n = state.selection.size;
+  document.body.classList.toggle("selecting", n > 0);
   $("selectionBar").classList.toggle("hidden", n === 0);
   $("selectionCount").textContent =
     `${n} SELECTED${state.selectionScope === "album" ? " · IN ALBUM" : ""}`;
@@ -930,22 +1151,22 @@ async function batchTrash() {
   button.disabled = true;
   startLoad();
   try {
-    let failed = 0;
+    const failedIds = new Set();
     for (const chunk of chunkIds(ids)) {
       const body = await request("/images/trash", {
         method: "POST",
         body: JSON.stringify({ image_ids: chunk }),
       });
-      failed += body.failed?.length || 0;
+      (body.failed || []).forEach((f) => failedIds.add(f.image_id));
     }
-    if (failed) {
-      showError(`${failed} photo(s) could not be trashed — they stay in the library.`);
+    if (failedIds.size) {
+      showError(`${failedIds.size} photo(s) could not be trashed — they stay in the library.`);
     }
     const fromAlbum = state.selectionScope === "album" && state.currentAlbum;
     clearSelection();
+    dropFromWall(ids.filter((id) => !failedIds.has(id)));
     await Promise.all([loadStats(), loadPeople(), loadTimeline()]);
     if (fromAlbum) openAlbum(state.currentAlbum.album_id);
-    else if (state.view === "photos") search(state.page);
   } catch (error) {
     showError(`Trash failed: ${error.message}`);
   } finally {
@@ -1041,17 +1262,33 @@ function renderTimeline() {
     const [year, month] = m.month.split("-");
     const label = month === "01" || i === 0
       ? `<span class="tl-year mono">${year}</span>` : "";
-    return `<button class="tl-bar" type="button" data-month="${m.month}" title="${m.month} · ${m.count} photos">
+    return `<button class="tl-bar" type="button" data-month="${m.month}" title="${escapeHtml(monthLabel(m.month))} · ${m.count.toLocaleString()} photos — click to show, again to clear">
       <span style="height:${height}%"></span>${label}</button>`;
   }).join("");
   box.querySelectorAll(".tl-bar").forEach((bar) => {
     bar.addEventListener("click", () => {
-      const [year, month] = bar.dataset.month.split("-").map(Number);
-      const last = new Date(year, month, 0).getDate();
-      $("dateFrom").value = `${bar.dataset.month}-01`;
-      $("dateTo").value = `${bar.dataset.month}-${String(last).padStart(2, "0")}`;
+      if (bar.classList.contains("active")) {
+        $("dateFrom").value = "";
+        $("dateTo").value = "";
+      } else {
+        const [year, month] = bar.dataset.month.split("-").map(Number);
+        const last = new Date(year, month, 0).getDate();
+        $("dateFrom").value = `${bar.dataset.month}-01`;
+        $("dateTo").value = `${bar.dataset.month}-${String(last).padStart(2, "0")}`;
+      }
       search(1);
     });
+  });
+  markTimeline();
+}
+
+// Highlight the months covered by the current date filter.
+function markTimeline() {
+  const from = $("dateFrom").value.slice(0, 7);
+  const to = $("dateTo").value.slice(0, 7);
+  $("timeline").querySelectorAll(".tl-bar").forEach((bar) => {
+    const m = bar.dataset.month;
+    bar.classList.toggle("active", Boolean((from || to) && (!from || m >= from) && (!to || m <= to)));
   });
 }
 
@@ -1077,7 +1314,7 @@ function stopModalVideo() {
   $("videoFallback").classList.add("hidden");
 }
 
-function showModalMedia(imageId, isVideo) {
+function showModalMedia(imageId, isVideo, filename = "") {
   const img = $("modalImage");
   const video = $("modalVideo");
   $("modalCopyBtn").classList.toggle("hidden", Boolean(isVideo));
@@ -1098,9 +1335,28 @@ function showModalMedia(imageId, isVideo) {
     img.classList.remove("hidden");
     if (img.dataset.imageId !== String(imageId)) {
       img.dataset.imageId = String(imageId);
-      img.src = `${API}/images/${imageId}`;
+      // The grid thumbnail is already cached, so it paints instantly; the
+      // sharp version replaces it once decoded. Formats the webview can't
+      // decode (HEIC, RAW, TIFF) get the 1600px preview instead of a broken
+      // image.
+      img.src = `${API}/images/${imageId}/thumbnail?size=grid&format=webp`;
+      sharpenViewer(imageId, filename);
     }
   }
+}
+
+const BROWSER_IMAGE_TYPES = /\.(jpe?g|png|webp|gif|bmp|avif)$/i;
+
+function sharpenViewer(imageId, filename) {
+  const full = new Image();
+  full.decoding = "async";
+  full.src = filename && BROWSER_IMAGE_TYPES.test(filename)
+    ? `${API}/images/${imageId}`
+    : `${API}/images/${imageId}/thumbnail?size=preview&format=webp`;
+  full.decode().then(() => {
+    const img = $("modalImage");
+    if (img.dataset.imageId === String(imageId)) img.src = full.src;
+  }).catch(() => { /* keep the thumbnail */ });
 }
 
 function disarmModalTrash() {
@@ -1140,10 +1396,14 @@ async function openPhoto(imageId, filename = "") {
   // The grid row usually knows the media type; details confirm it below.
   const known = (state.modalIndex >= 0 ? ctx.list[state.modalIndex] : null)
     || (state.currentAlbum?.images || []).find((r) => r.image_id === Number(imageId));
-  showModalMedia(imageId, known?.media_type === "video");
+  showModalMedia(imageId, known?.media_type === "video", filename || known?.filename || "");
   $("modalName").textContent = filename || "Loading…";
   $("modalMeta").textContent = "";
-  $("modalExif").classList.add("hidden");
+  const listTotal = ctx.album ? state.currentAlbum?.total : state.total;
+  const position = ctx.album ? (state.albumPage - 1) * state.perPage + state.modalIndex : state.modalIndex;
+  $("modalPosition").textContent = state.modalIndex >= 0 && listTotal
+    ? `${(position + 1).toLocaleString()} / ${listTotal.toLocaleString()}` : "";
+  $("modalExifSec").classList.add("hidden");
   $("modalExif").innerHTML = "";
   $("modalFaces").classList.add("hidden");
   $("modalFacesRow").innerHTML = "";
@@ -1158,7 +1418,7 @@ async function openPhoto(imageId, filename = "") {
   try {
     const details = await request(`/images/${imageId}/details`);
     if (state.modalImageId !== Number(imageId)) return; // user moved on
-    showModalMedia(imageId, details.media_type === "video");
+    showModalMedia(imageId, details.media_type === "video", details.filename || "");
     $("modalName").textContent = details.filename || "Photo";
     $("modalMeta").textContent = [
       formatDate(details.taken_at),
@@ -1184,7 +1444,7 @@ function renderExif(details) {
   add("file", details.file_size ? formatBytes(details.file_size) : "");
   add("folder", details.folder);
   add("place", details.place);
-  $("modalDetailsBtn").classList.toggle("hidden",
+  $("modalExifSec").classList.toggle("hidden",
     !rows.length && !details.ocr_text && details.lat == null);
   const hasGps = details.lat != null && details.lon != null;
   const textBlock = details.ocr_text
@@ -1197,7 +1457,7 @@ function renderExif(details) {
     `<div class="exif-row"><span class="exif-key mono">${escapeHtml(k.toUpperCase())}</span><span class="exif-val">${escapeHtml(v)}</span></div>`
   ).join("") + textBlock + (hasGps
     ? `<div class="exif-row"><span class="exif-key mono">LOCATION</span>
-        <button class="exif-near" type="button" id="exifNear">${details.lat.toFixed(5)}, ${details.lon.toFixed(5)} · photos near here</button></div>`
+        <span class="exif-val"><button class="exif-near" type="button" id="exifNear">${details.lat.toFixed(5)}, ${details.lon.toFixed(5)} · photos near here</button></span></div>`
     : "");
   if (hasGps) {
     $("exifNear").addEventListener("click", () => {
@@ -1298,14 +1558,20 @@ async function trashOpenPhoto() {
       showError("The file could not be moved to the Recycle Bin — it stays in the library.");
       return;
     }
-    closePhoto();
+    // Keep the viewer open on the neighbouring photo, the way a file browser
+    // moves on after a delete.
+    const ctx = modalContext();
+    const neighbour = ctx.album ? null
+      : (ctx.list[state.modalIndex + 1] || ctx.list[state.modalIndex - 1] || null);
     state.selection.delete(imageId);
     reflectSelection();
+    if (!ctx.album) dropFromWall([imageId]);
+    if (neighbour) openPhoto(neighbour.image_id, neighbour.filename || "");
+    else closePhoto();
     await Promise.all([loadStats(), loadPeople(), loadTimeline()]);
     if (state.currentAlbum && !$("albumDetail").classList.contains("hidden")) {
       openAlbum(state.currentAlbum.album_id);
     }
-    if (state.view === "photos") search(state.page);
   } catch (error) {
     showError(`Trash failed: ${error.message}`);
   } finally {
@@ -1430,6 +1696,19 @@ function initZoom() {
   img.addEventListener("pointercancel", stopDrag);
 }
 
+const SIDE_KEY = "photolib.viewerSide";
+
+function applyViewerSide() {
+  const open = localStorage.getItem(SIDE_KEY) !== "0";
+  $("photoModal").classList.toggle("side-closed", !open);
+  $("modalDetailsBtn").setAttribute("aria-pressed", String(open));
+}
+
+function toggleViewerSide() {
+  localStorage.setItem(SIDE_KEY, $("photoModal").classList.contains("side-closed") ? "1" : "0");
+  applyViewerSide();
+}
+
 function closePhoto() {
   hideOverlay("photoModal");
   $("modalImage").removeAttribute("src");
@@ -1443,15 +1722,24 @@ function updateModalNav() {
   const ctx = modalContext();
   const i = state.modalIndex;
   const inResults = i >= 0 && ctx.list.length > 0;
-  const total = ctx.album ? state.currentAlbum.total : state.total;
-  const page = ctx.album ? state.albumPage : state.page;
-  const pages = Math.max(1, Math.ceil(total / state.perPage));
-  const canPage = ctx.album || !state.similarTo;
-  const hasPrev = inResults && (i > 0 || (canPage && page > 1));
-  const hasNext = inResults && (i < ctx.list.length - 1
-    || (canPage && page < pages));
+  let hasPrev, hasNext;
+  if (ctx.album) {
+    const pages = Math.max(1, Math.ceil(state.currentAlbum.total / state.perPage));
+    hasPrev = inResults && (i > 0 || state.albumPage > 1);
+    hasNext = inResults && (i < ctx.list.length - 1 || state.albumPage < pages);
+  } else {
+    hasPrev = inResults && i > 0;
+    hasNext = inResults && (i < ctx.list.length - 1 || state.hasMore);
+  }
   $("modalPrev").classList.toggle("hidden", !hasPrev);
   $("modalNext").classList.toggle("hidden", !hasNext);
+}
+
+// Keep the wall scrolled to the photo being viewed, so closing the viewer
+// lands where you are rather than where you started.
+function revealTile(imageId) {
+  const tile = document.querySelector(`#photoGrid .photo[data-image-id="${imageId}"], #albumPhotos .photo[data-image-id="${imageId}"]`);
+  tile?.scrollIntoView({ block: "nearest" });
 }
 
 async function navigatePhoto(delta) {
@@ -1462,6 +1750,7 @@ async function navigatePhoto(delta) {
   if (next >= 0 && next < ctx.list.length) {
     const photo = ctx.list[next];
     openPhoto(photo.image_id, photo.filename || "");
+    revealTile(photo.image_id);
     return;
   }
   if (ctx.album) {
@@ -1476,19 +1765,13 @@ async function navigatePhoto(delta) {
     }
     return;
   }
-  if (state.similarTo) return;
-  const pages = Math.max(1, Math.ceil(state.total / state.perPage));
-  if (delta > 0 && state.page < pages) {
-    await search(state.page + 1);
-    if (state.results.length) {
-      const photo = state.results[0];
+  if (delta > 0 && state.hasMore) {
+    const before = state.results.length;
+    await loadMore();
+    const photo = state.results[before];
+    if (photo && !$("photoModal").classList.contains("hidden")) {
       openPhoto(photo.image_id, photo.filename || "");
-    }
-  } else if (delta < 0 && state.page > 1) {
-    await search(state.page - 1);
-    if (state.results.length) {
-      const photo = state.results[state.results.length - 1];
-      openPhoto(photo.image_id, photo.filename || "");
+      revealTile(photo.image_id);
     }
   }
 }
@@ -2204,12 +2487,14 @@ async function loadAlbums() {
   } catch {
     state.albums = [];
   }
+  renderSideAlbums();
 }
 
 async function loadAlbumsView() {
   state.albumSeq += 1;
   $("albumDetail").classList.add("hidden");
   $("albumsHome").classList.remove("hidden");
+  renderSideAlbums();
   startLoad();
   try {
     await loadAlbums();
@@ -2280,6 +2565,7 @@ async function openAlbum(albumId, page = null) {
     if (seq !== state.albumSeq) return;
     state.currentAlbum = detail;
     state.albumPage = detail.page;
+    renderSideAlbums();
     $("albumTitle").value = detail.name;
     $("albumMeta").textContent =
       `${detail.photo_count} ${detail.photo_count === 1 ? "PHOTO" : "PHOTOS"}`;
@@ -2308,27 +2594,15 @@ function renderAlbumPhotos(detail) {
     grid.innerHTML = '<div class="empty">Empty so far. Add photos from the suggestions above, or from any photo\'s "Add to album" button.</div>';
     return;
   }
-  grid.innerHTML = detail.images.map((photo, i) => `
-    <div class="photo album-photo ${state.selection.has(photo.image_id) ? "selected" : ""}" tabindex="0" role="button" aria-label="Open ${escapeHtml(photo.filename || "photo")}" data-image-id="${photo.image_id}" data-index="${i}">
-      <img loading="lazy" src="${API}/images/${photo.image_id}/thumbnail?size=grid&format=webp" alt="${escapeHtml(photo.filename || "Photo")}">
+  grid.innerHTML = '<div class="wall-section">' + detail.images.map((photo, i) => `
+    <div class="photo album-photo ${state.selection.has(photo.image_id) ? "selected" : ""}" style="--ar:${photoAspect(photo).toFixed(3)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(photo.filename || "photo")}" data-image-id="${photo.image_id}" data-index="${i}" data-filename="${escapeHtml(photo.filename || "")}">
+      <img loading="lazy" decoding="async" src="${API}/images/${photo.image_id}/thumbnail?size=grid&format=webp" alt="">
       <span class="select-check" title="Select (Ctrl-click works too, Shift-click for a range)">✓</span>
+      <span class="frame-no mono">${String((detail.page - 1) * detail.per_page + i + 1).padStart(3, "0")}</span>
       ${videoBadge(photo)}
       <button class="album-remove mono" type="button" data-remove="${photo.image_id}" title="Remove from album">×</button>
     </div>
-  `).join("");
-  grid.querySelectorAll(".album-photo").forEach((tile) => {
-    tile.addEventListener("keydown", event => {
-      if (event.target !== tile || !["Enter", " "].includes(event.key)) return;
-      event.preventDefault();
-      tile.click();
-    });
-    tile.addEventListener("click", (event) => {
-      if (event.target.closest(".album-remove")) return;
-      if (handleSelectClick(event, tile, "album",
-          (i) => state.currentAlbum?.images?.[i]?.image_id)) return;
-      openPhoto(Number(tile.dataset.imageId));
-    });
-  });
+  `).join("") + "</div>";
   grid.querySelectorAll(".album-remove").forEach((button) => {
     button.addEventListener("click", async () => {
       const album = state.currentAlbum;
@@ -2496,10 +2770,11 @@ async function searchByImageFile(file) {
     renderSelectedPeople();
     $("similarText").textContent = "Results for the image you pasted.";
     $("similarBanner").classList.remove("hidden");
+    state.total = body.total;
     renderPhotos(body);
     $("resultCount").textContent =
       `${body.total.toLocaleString()} MATCHES · PASTED IMAGE`;
-    $("pager").classList.add("hidden");
+    window.scrollTo({ top: 0 });
   } catch (error) {
     $("photoGrid").innerHTML = "";
     showError(`Image search failed: ${error.message}`);
@@ -2635,15 +2910,17 @@ async function importCuration(file) {
 async function loadStats() {
   const stats = await request("/stats");
   const videos = stats.total_videos || 0;
-  const parts = [
-    `${((stats.total_images || 0) - videos).toLocaleString()} PHOTOS`,
-  ];
-  if (videos) parts.push(`${videos.toLocaleString()} VIDEOS`);
-  parts.push(
-    `${(stats.total_people || 0).toLocaleString()} PEOPLE`,
-    `${(stats.total_faces || 0).toLocaleString()} FACES`,
-  );
-  $("topStats").textContent = parts.join(" · ");
+  const rows = [["PHOTOS", (stats.total_images || 0) - videos]];
+  if (videos) rows.push(["VIDEOS", videos]);
+  rows.push(["PEOPLE", stats.total_people || 0], ["FACES", stats.total_faces || 0]);
+  $("topStats").innerHTML = rows.map(([label, n]) =>
+    `<span>${label}</span><b>${Number(n).toLocaleString()}</b>`).join("");
+  $("navPhotosCount").textContent = compactCount(stats.total_images || 0);
+  $("navPeopleCount").textContent = stats.total_people ? compactCount(stats.total_people) : "";
+}
+
+function compactCount(n) {
+  return n >= 10000 ? `${Math.round(n / 1000)}K` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n);
 }
 
 async function loadCameras() {
@@ -2668,7 +2945,7 @@ async function loadCameras() {
 
 async function loadLibrary() {
   await loadSavedSearches();
-  await Promise.all([loadPeople(), loadStats(), loadCameras(), loadTimeline()]);
+  await Promise.all([loadPeople(), loadStats(), loadCameras(), loadTimeline(), loadAlbums()]);
   renderRecentSearches();
   renderSelectedPeople();
   await search(1);
@@ -2766,8 +3043,49 @@ async function init() {
     $("similarBanner").classList.add("hidden");
     search(1);
   });
-  $("prevPage").addEventListener("click", () => search(state.page - 1));
-  $("nextPage").addEventListener("click", () => search(state.page + 1));
+  bindWallClicks($("photoGrid"), "photos", (i) => state.results[i]?.image_id);
+  bindWallClicks($("albumPhotos"), "album", (i) => state.currentAlbum?.images?.[i]?.image_id);
+  $("albumPhotos").addEventListener("keydown", (event) => {
+    const tile = event.target;
+    if (!tile.classList?.contains("album-photo") || !["Enter", " "].includes(event.key)) return;
+    event.preventDefault();
+    tile.click();
+  });
+  new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting) && state.view === "photos") loadMore();
+  }, { rootMargin: "0px 0px 1200px 0px" }).observe($("gridEnd"));
+  // Backstop for webviews that throttle observers while occluded.
+  let scrollQueued = false;
+  window.addEventListener("scroll", () => {
+    if (scrollQueued) return;
+    scrollQueued = true;
+    requestAnimationFrame(() => {
+      scrollQueued = false;
+      if (state.hasMore && !state.loadingMore && gridEndNearViewport()) loadMore();
+    });
+  }, { passive: true });
+  // Thumbnails fade in as they arrive instead of painting top-to-bottom.
+  document.addEventListener("load", (event) => {
+    if (event.target.tagName === "IMG" && event.target.parentElement?.classList.contains("photo")) {
+      event.target.classList.add("loaded");
+    }
+  }, true);
+  document.addEventListener("error", (event) => {
+    if (event.target.tagName === "IMG" && event.target.parentElement?.classList.contains("photo")) {
+      event.target.classList.add("loaded");
+    }
+  }, true);
+
+  $("navFavorites").addEventListener("click", () => toggleQuickFilter("favorites"));
+  $("navVideos").addEventListener("click", () => toggleQuickFilter("videos"));
+  $("navUntagged").addEventListener("click", () => toggleQuickFilter("untagged"));
+  $("sideAlbumList").addEventListener("click", (event) => {
+    const link = event.target.closest("[data-album-id]");
+    if (!link) return;
+    setView("albums");
+    openAlbum(Number(link.dataset.albumId));
+  });
+  $("shortcutHint").addEventListener("click", () => toggleShortcuts(true));
 
   $("peopleButton").addEventListener("click", () => togglePeoplePanel());
   $("peopleSearch").addEventListener("input", () => renderPeopleOptions($("peopleSearch").value));
@@ -2787,8 +3105,8 @@ async function init() {
   $("photoModal").addEventListener("click", (event) => {
     if (event.target === $("photoModal")) closePhoto();
   });
-  $("modalDetailsBtn").addEventListener("click", () =>
-    $("modalExif").classList.toggle("hidden"));
+  $("modalDetailsBtn").addEventListener("click", toggleViewerSide);
+  applyViewerSide();
   $("modalPrev").addEventListener("click", () => navigatePhoto(-1));
   $("modalNext").addEventListener("click", () => navigatePhoto(1));
   $("untaggedReview").addEventListener("click", () => {
@@ -2911,6 +3229,19 @@ async function init() {
       return;
     }
     if (!photoOpen) return;
+    if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+      const key = event.key.toLowerCase();
+      if (key === "i") { toggleViewerSide(); return; }
+      if (key === "f") { $("modalFavorite").click(); return; }
+      if (/^[1-5`]$/.test(event.key) && event.target.tagName !== "VIDEO") {
+        const rating = event.key === "`" ? 0 : Number(event.key);
+        if ($("modalRating").value !== String(rating)) {
+          $("modalRating").value = String(rating);
+          $("modalRating").dispatchEvent(new Event("change"));
+        }
+        return;
+      }
+    }
     if (event.key === "ArrowRight") navigatePhoto(1);
     if (event.key === "ArrowLeft") navigatePhoto(-1);
     if (event.target.tagName === "VIDEO") return; // native controls own these

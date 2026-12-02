@@ -67,14 +67,18 @@ def test_desktop_shell_owns_the_complete_server_lifecycle():
 def test_photo_navigation_replaces_the_displayed_media():
     app = (ROOT / "desktop" / "ui" / "app.js").read_text(encoding="utf-8")
     assert 'img.dataset.imageId !== String(imageId)' in app
-    assert 'img.src = `${API}/images/${imageId}`' in app
+    # The viewer paints the cached thumbnail first, then swaps in the sharp
+    # image only while the same photo is still on screen.
+    assert 'img.src = `${API}/images/${imageId}/thumbnail?size=grid&format=webp`' in app
+    assert '? `${API}/images/${imageId}`' in app
+    assert 'if (img.dataset.imageId === String(imageId)) img.src = full.src' in app
 
 
 def test_release_versions_stay_in_sync():
-    assert 'version = "2.0.3"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "2.0.3"' in (
+    assert 'version = "2.1.0"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'version = "2.1.0"' in (
         ROOT / "desktop" / "src-tauri" / "Cargo.toml"
     ).read_text(encoding="utf-8")
-    assert '"version": "2.0.3"' in (
+    assert '"version": "2.1.0"' in (
         ROOT / "desktop" / "src-tauri" / "tauri.conf.json"
     ).read_text(encoding="utf-8")

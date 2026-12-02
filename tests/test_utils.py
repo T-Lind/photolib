@@ -254,3 +254,27 @@ def test_recursive_scan_skips_hidden_and_sidecar_files(tmp_path):
 
     found = {p.name for p in iter_image_files(root)}
     assert found == {"good.jpg", "also-good.jpg"}
+
+
+def test_open_image_releases_the_file_of_a_rotated_multiframe_image(tmp_path):
+    import gc
+    import warnings
+
+    from PIL import Image
+
+    from photolib.imageio import open_image
+
+    path = tmp_path / "rotated.tif"
+    frame = Image.fromarray(np.zeros((40, 60, 3), dtype=np.uint8))
+    exif = Image.Exif()
+    exif[274] = 6  # rotate 90: open_image returns a transposed copy
+    frame.save(path, save_all=True, append_images=[frame.copy()], exif=exif)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with open_image(path) as img:
+            assert img.size == (40, 60)
+        gc.collect()
+
+    leaked = [w for w in caught if issubclass(w.category, ResourceWarning)]
+    assert not leaked, [str(w.message) for w in leaked]

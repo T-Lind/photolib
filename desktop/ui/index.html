@@ -9,31 +9,53 @@
   <script src="/curation.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
+<body class="setup">
+  <div id="loadStrip" class="load-strip" role="progressbar" aria-hidden="true"><span></span></div>
+
+  <div class="shell">
+    <aside class="sidebar" aria-label="Library navigation">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"></span>
         <span class="brand-name">photolib</span>
-        <span class="brand-tag">private by design</span>
       </div>
-      <div class="topstats mono" id="topStats" aria-live="polite"></div>
-      <div class="status"><span id="statusDot" class="dot"></span><span id="appStatus">Starting…</span></div>
-    </div>
-    <div id="loadStrip" class="load-strip" role="progressbar" aria-hidden="true"><span></span></div>
-  </header>
 
-  <div class="shell">
+      <nav class="side-nav" role="tablist" aria-orientation="vertical" aria-label="Library views">
+        <button id="tabPhotos" class="tab active" type="button" role="tab" aria-selected="true">
+          <span class="tab-icon" aria-hidden="true">▦</span>Photos<span id="navPhotosCount" class="tab-count mono" aria-hidden="true"></span></button>
+        <button id="tabPeople" class="tab" type="button" role="tab" aria-selected="false">
+          <span class="tab-icon" aria-hidden="true">◉</span>People<span id="navPeopleCount" class="tab-count mono" aria-hidden="true"></span></button>
+        <button id="tabAlbums" class="tab" type="button" role="tab" aria-selected="false">
+          <span class="tab-icon" aria-hidden="true">❒</span>Albums<span id="navAlbumsCount" class="tab-count mono" aria-hidden="true"></span></button>
+        <button id="tabManage" class="tab" type="button" role="tab" aria-selected="false">
+          <span class="tab-icon" aria-hidden="true">⚙</span>Library</button>
+      </nav>
+
+      <div class="side-group" aria-label="Quick filters">
+        <span class="side-label mono">SHOW ONLY</span>
+        <button id="navFavorites" class="side-link" type="button" aria-pressed="false"><span class="side-glyph" aria-hidden="true">♥</span>Favorites</button>
+        <button id="navVideos" class="side-link" type="button" aria-pressed="false"><span class="side-glyph" aria-hidden="true">▶</span>Videos</button>
+        <button id="navUntagged" class="side-link" type="button" aria-pressed="false"><span class="side-glyph" aria-hidden="true">?</span>Unnamed faces</button>
+      </div>
+
+      <div id="sideAlbums" class="side-group hidden">
+        <span class="side-label mono">ALBUMS</span>
+        <div id="sideAlbumList" class="side-albums"></div>
+      </div>
+
+      <footer class="side-foot">
+        <div id="topStats" class="side-stats mono" aria-live="polite"></div>
+        <div class="status"><span id="statusDot" class="dot"></span><span id="appStatus">Starting…</span></div>
+        <button id="shortcutHint" class="side-hint mono" type="button">? SHORTCUTS</button>
+      </footer>
+    </aside>
+
     <main>
       <section id="setupHero" class="hero">
+        <div class="hero-brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">photolib</span></div>
         <p class="eyebrow mono">LOCAL · OFFLINE · YOURS</p>
         <h1 id="welcomeTitle">Every photo, findable.<br>Nothing leaves this computer.</h1>
         <p id="welcomeCopy">Point photolib at the folders where your photos live. It builds a private index on this machine — searchable in plain language, organised by the people in them.</p>
-      </section>
-
-      <section id="errorPanel" class="panel notice error hidden" role="alert">
-        <div><strong>Something needs attention</strong><p id="errorText"></p></div>
-        <button id="dismissError" class="btn ghost" type="button">Dismiss</button>
+        <div class="hero-strip" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </section>
 
       <section id="modelPanel" class="panel notice warn hidden">
@@ -41,7 +63,7 @@
         <button id="modelButton" class="btn primary" type="button">Download model</button>
       </section>
 
-      <section id="managePanel" class="panel">
+      <section id="managePanel" class="panel setup-panel">
         <div class="panel-head">
           <div><h2 id="manageTitle">Choose your photo folder</h2><p>Subfolders are included. You can add more folders later — they all join one library.</p></div>
         </div>
@@ -53,85 +75,85 @@
         <p class="privacy">Originals are read in place — never moved, modified, or uploaded. The index and thumbnails live in your Windows user data folder.</p>
       </section>
 
-      <section id="jobPanel" class="panel hidden" aria-live="polite">
+      <section id="jobPanel" class="panel job-panel hidden" aria-live="polite">
         <div class="job-top">
-          <div><h3 id="jobTitle">Working</h3><span id="jobDetail" class="job-detail mono"></span></div>
-          <div class="mono"><strong id="jobPercent">0%</strong> · <span id="jobPhase" class="job-label">starting</span></div>
+          <div class="job-text"><h3 id="jobTitle">Working</h3><span id="jobDetail" class="job-detail mono"></span></div>
+          <div class="job-right">
+            <span class="mono"><strong id="jobPercent">0%</strong> · <span id="jobPhase" class="job-label">starting</span></span>
+            <button id="cancelJob" class="btn ghost danger" type="button">Cancel</button>
+          </div>
         </div>
         <div class="progress" aria-label="Job progress"><div id="progressBar"></div></div>
-        <button id="cancelJob" class="btn ghost danger" type="button" style="margin-top:12px">Cancel</button>
       </section>
 
       <section id="librarySection" class="library hidden">
-        <nav class="tabs" role="tablist" aria-label="Library views">
-          <button id="tabPhotos" class="tab active" type="button" role="tab" aria-selected="true">Photos</button>
-          <button id="tabPeople" class="tab" type="button" role="tab" aria-selected="false">People</button>
-          <button id="tabAlbums" class="tab" type="button" role="tab" aria-selected="false">Albums</button>
-          <button id="tabManage" class="tab" type="button" role="tab" aria-selected="false">Library</button>
-          <span id="resultCount" class="tabs-meta mono"></span>
-        </nav>
-
         <div id="photosView">
-          <form id="searchForm" class="searchbar">
-            <div class="search-wrap">
-              <span class="search-icon" aria-hidden="true">⌕</span>
-              <input id="searchInput" class="field" type="search" placeholder="Describe a photo — or leave empty and browse with filters" aria-label="Search photos">
-            </div>
-            <select id="searchMode" class="select slim" aria-label="How to match the query" title="Match by meaning, by text inside the photo, or both">
-              <option value="both">Meaning + text</option>
-              <option value="semantic">Meaning only</option>
-              <option value="text">Text only</option>
-            </select>
-            <button class="btn primary" type="submit">Search</button>
-          </form>
+          <div class="photos-head">
+            <form id="searchForm" class="searchbar">
+              <div class="search-wrap">
+                <span class="search-icon" aria-hidden="true">⌕</span>
+                <input id="searchInput" class="field" type="search" placeholder="Describe a photo — or leave empty and browse with filters" aria-label="Search photos">
+                <span class="search-kbd kbd mono" aria-hidden="true">/</span>
+              </div>
+              <select id="searchMode" class="select slim" aria-label="How to match the query" title="Match by meaning, by text inside the photo, or both">
+                <option value="both">Meaning + text</option>
+                <option value="semantic">Meaning only</option>
+                <option value="text">Text only</option>
+              </select>
+              <button class="btn primary" type="submit">Search</button>
+            </form>
 
-          <div class="filterbar">
-            <div class="people-picker">
-              <button id="peopleButton" class="btn chip-btn" type="button" aria-haspopup="true" aria-expanded="false">People</button>
-              <div id="peoplePanel" class="picker-panel hidden">
-                <input id="peopleSearch" class="field slim" type="text" placeholder="Find a person…" aria-label="Find a person">
-                <div class="picker-mode mono" id="peopleModeRow">
-                  <label><input type="radio" name="peopleMode" value="all" checked> everyone selected</label>
-                  <label><input type="radio" name="peopleMode" value="any"> any of them</label>
+            <div class="filterbar">
+              <div class="people-picker">
+                <button id="peopleButton" class="btn chip-btn" type="button" aria-haspopup="true" aria-expanded="false">People</button>
+                <div id="peoplePanel" class="picker-panel hidden">
+                  <input id="peopleSearch" class="field slim" type="text" placeholder="Find a person…" aria-label="Find a person">
+                  <div class="picker-mode mono" id="peopleModeRow">
+                    <label><input type="radio" name="peopleMode" value="all" checked> everyone selected</label>
+                    <label><input type="radio" name="peopleMode" value="any"> any of them</label>
+                  </div>
+                  <div id="peopleOptions" class="picker-list"></div>
                 </div>
-                <div id="peopleOptions" class="picker-list"></div>
+              </div>
+              <button id="filtersButton" class="btn chip-btn" type="button" aria-haspopup="dialog">Filters</button>
+              <select id="sortSelect" class="select slim" aria-label="Sort photos">
+                <option value="relevance">Best match</option>
+                <option value="quality">Best quality + match</option>
+                <option value="date_desc">Newest first</option>
+                <option value="date_asc">Oldest first</option>
+                <option value="added_desc">Recently added</option>
+                <option value="random">Shuffle</option>
+              </select>
+              <span class="bar-sep" aria-hidden="true"></span>
+              <select id="savedSearchSelect" class="select slim" aria-label="Saved searches"><option value="">Saved searches…</option></select>
+              <button id="saveSearchButton" class="btn ghost" type="button" aria-haspopup="dialog">Save / manage…</button>
+              <button id="clearFilters" class="btn ghost" type="button">Clear</button>
+              <div class="bar-end">
+                <span id="resultCount" class="result-count mono" aria-live="polite"></span>
+                <label class="grid-size" title="Photo size"><span class="grid-size-icon small" aria-hidden="true"></span><input id="gridSize" type="range" min="140" max="300" step="20" value="180" aria-label="Thumbnail size"><span class="grid-size-icon" aria-hidden="true"></span></label>
               </div>
             </div>
-            <button id="filtersButton" class="btn" type="button" aria-haspopup="dialog">Filters</button>
-            <select id="sortSelect" class="select slim" aria-label="Sort photos">
-              <option value="relevance">Best match</option>
-              <option value="quality">Best quality + match</option>
-              <option value="date_desc">Newest first</option>
-              <option value="date_asc">Oldest first</option>
-              <option value="added_desc">Recently added</option>
-              <option value="random">Shuffle</option>
-            </select>
-            <button id="clearFilters" class="btn ghost" type="button">Clear</button>
-            <select id="savedSearchSelect" class="select slim" aria-label="Saved searches"><option value="">Saved searches…</option></select>
-            <button id="saveSearchButton" class="btn ghost" type="button" aria-haspopup="dialog">Save / manage…</button>
-            <label class="grid-size">Photo size <input id="gridSize" type="range" min="140" max="300" step="20" value="180" aria-label="Thumbnail size"></label>
+            <p id="filterSummary" class="filter-summary hidden" aria-live="polite"></p>
+            <div id="selectedPeople" class="chips hidden" aria-label="People in this search"></div>
           </div>
-          <p id="filterSummary" class="filter-summary hidden" aria-live="polite"></p>
 
-          <div id="selectedPeople" class="chips hidden" aria-label="People in this search"></div>
           <div id="recentSearches" class="chips hidden" aria-label="Recent searches"></div>
 
           <div id="timeline" class="timeline hidden" aria-label="Photos per month"></div>
 
-          <div id="similarBanner" class="panel notice hidden">
+          <div id="similarBanner" class="panel notice slim-notice hidden">
             <div><strong>Showing similar photos</strong><p id="similarText"></p></div>
             <button id="similarClear" class="btn ghost" type="button">Back to library</button>
           </div>
 
-          <div id="photoGrid" class="grid"></div>
-          <div id="pager" class="pager hidden">
-            <button id="prevPage" class="btn ghost" type="button">Previous</button>
-            <span id="pageLabel" class="mono">Page 1</span>
-            <button id="nextPage" class="btn ghost" type="button">Next</button>
-          </div>
+          <div id="photoGrid" class="wall"></div>
+          <div id="gridEnd" class="grid-end mono hidden" aria-live="polite"></div>
         </div>
 
         <div id="peopleView" class="hidden">
+          <header class="view-head">
+            <div><h1>People</h1><p id="peopleIntro" class="view-sub">Everyone photolib has recognised. Click a name to rename it; open a person to fix their faces.</p></div>
+          </header>
           <section id="mergeSuggestPanel" class="panel">
             <button id="mergeToggle" class="collapse-head" type="button" aria-expanded="false">
               <span class="collapse-chevron" aria-hidden="true">▸</span>
@@ -139,7 +161,7 @@
               <span id="mergeCount" class="mono collapse-count"></span>
             </button>
             <div id="mergeBody" class="hidden">
-              <p class="collapse-copy">Likeliest pairs first, long shots included. Merging keeps every photo — and future scans recognise the merged person. Tip: click a person's name below to rename them right there.</p>
+              <p class="collapse-copy">Likeliest pairs first, long shots included. Merging keeps every photo — and future scans recognise the merged person.</p>
               <div id="mergeSuggestList" class="merge-cards"></div>
             </div>
           </section>
@@ -155,148 +177,174 @@
 
         <div id="albumsView" class="hidden">
           <div id="albumsHome">
-            <section class="panel">
-              <div class="panel-head">
-                <div><h2>Albums</h2><p>Collections you curate. Each album also suggests lookalike photos so filling it takes seconds.</p></div>
-                <form id="albumCreateForm" class="album-create">
-                  <input id="albumName" class="field slim" type="text" maxlength="200" placeholder="New album name…" aria-label="New album name">
-                  <button class="btn primary" type="submit">Create</button>
-                </form>
-              </div>
-              <div id="albumsGrid" class="albums-grid"></div>
-            </section>
+            <header class="view-head">
+              <div><h1>Albums</h1><p class="view-sub">Collections you curate. Each album suggests lookalike photos, so filling it takes seconds.</p></div>
+              <form id="albumCreateForm" class="album-create">
+                <input id="albumName" class="field slim" type="text" maxlength="200" placeholder="New album name…" aria-label="New album name">
+                <button class="btn primary" type="submit">Create</button>
+              </form>
+            </header>
+            <div id="albumsGrid" class="albums-grid"></div>
           </div>
 
           <div id="albumDetail" class="hidden">
-            <section class="panel">
-              <div class="panel-head">
-                <div class="album-title-row">
-                  <button id="albumBack" class="btn ghost" type="button">← Albums</button>
-                  <input id="albumTitle" class="field album-title" type="text" maxlength="200" aria-label="Album name">
-                  <span id="albumMeta" class="mono"></span>
-                </div>
-                <button id="albumDelete" class="btn ghost danger" type="button">Delete album</button>
+            <header class="view-head album-head">
+              <div class="album-title-row">
+                <button id="albumBack" class="btn ghost" type="button">← Albums</button>
+                <input id="albumTitle" class="field album-title" type="text" maxlength="200" aria-label="Album name">
+                <span id="albumMeta" class="mono album-meta"></span>
               </div>
+              <button id="albumDelete" class="btn ghost danger" type="button">Delete album</button>
+            </header>
 
-              <div class="person-section">
-                <div class="section-head">
-                  <h4>Looks like it belongs</h4>
-                  <span class="section-hint mono">+ adds the photo to this album</span>
-                </div>
-                <div id="albumSuggestions" class="thumb-row"></div>
+            <section class="panel suggest-panel">
+              <div class="section-head">
+                <h4>Looks like it belongs</h4>
+                <span class="section-hint mono">+ ADDS THE PHOTO TO THIS ALBUM</span>
               </div>
-
-              <div class="person-section">
-                <div class="section-head">
-                  <h4 id="albumPhotosTitle">Photos</h4>
-                  <span class="section-hint mono">hover a photo for remove · click to open</span>
-                </div>
-                <div id="albumPhotos" class="grid"></div>
-                <nav id="albumPager" class="pager hidden" aria-label="Album pages">
-                  <button id="albumPrevPage" class="btn ghost" type="button">Previous</button>
-                  <span id="albumPageLabel" class="mono"></span>
-                  <button id="albumNextPage" class="btn ghost" type="button">Next</button>
-                </nav>
-              </div>
+              <div id="albumSuggestions" class="thumb-row"></div>
             </section>
+
+            <div class="person-section">
+              <div class="section-head">
+                <h4 id="albumPhotosTitle">Photos</h4>
+                <span class="section-hint mono">HOVER FOR REMOVE · CLICK TO OPEN</span>
+              </div>
+              <div id="albumPhotos" class="wall"></div>
+              <nav id="albumPager" class="pager hidden" aria-label="Album pages">
+                <button id="albumPrevPage" class="btn ghost" type="button">Previous</button>
+                <span id="albumPageLabel" class="mono"></span>
+                <button id="albumNextPage" class="btn ghost" type="button">Next</button>
+              </nav>
+            </div>
           </div>
         </div>
 
         <div id="manageView" class="hidden">
-          <section class="panel">
-            <div class="panel-head">
-              <div><h2>Library folders</h2><p>Every folder here feeds one shared library. Rescans are incremental — only new and changed files are processed.</p></div>
-              <div class="panel-actions">
-                <button id="addRootButton" class="btn" type="button">Add folder…</button>
-                <button id="rescanAllButton" class="btn primary" type="button">Rescan all</button>
+          <header class="view-head">
+            <div><h1>Library</h1><p class="view-sub">Where your photos come from, what photolib has learned about them, and how to keep it safe.</p></div>
+          </header>
+          <div class="manage-grid">
+            <section class="panel span-2">
+              <div class="panel-head">
+                <div><h2>Folders</h2><p>Every folder here feeds one shared library. Rescans are incremental — only new and changed files are processed.</p></div>
+                <div class="panel-actions">
+                  <button id="addRootButton" class="btn" type="button">Add folder…</button>
+                  <button id="rescanAllButton" class="btn primary" type="button">Rescan all</button>
+                </div>
               </div>
-            </div>
-            <div id="rootsList" class="roots-list"></div>
-            <div id="relocationReview" class="notice hidden" aria-live="polite"></div>
-            <label class="check-row">
-              <input id="pruneMissing" type="checkbox">
-              During rescans, remove entries whose original files no longer exist
-            </label>
-          </section>
+              <div id="rootsList" class="roots-list"></div>
+              <div id="relocationReview" class="notice hidden" aria-live="polite"></div>
+              <label class="check-row">
+                <input id="pruneMissing" type="checkbox">
+                During rescans, remove entries whose original files no longer exist
+              </label>
+            </section>
 
-          <section class="panel">
-            <div class="panel-head">
-              <div><h2>Photo quality</h2><p>Measure sharpness, exposure and usable resolution. “Best quality + match” also considers the weakest selected face. These are suggestions, never automatic deletions.</p></div>
+            <section class="panel">
+              <div class="panel-head">
+                <div><h2>Photo quality</h2><p>Measure sharpness, exposure and usable resolution. “Best quality + match” also considers the weakest selected face. Suggestions only — nothing is deleted.</p></div>
+              </div>
               <button id="qualityScan" class="btn" type="button">Measure existing photos</button>
-            </div>
-          </section>
-          <section class="panel">
-            <div class="panel-head">
-              <div><h2>Files needing attention</h2><p>Failed files stay here across restarts. Reconnect their drive or fix the file, then retry.</p></div>
-              <button id="retryFiles" class="btn" type="button">Retry failed files</button>
-            </div>
-            <div id="failedFiles" class="model-lines" aria-live="polite"></div>
-          </section>
-          <section class="panel">
-            <div class="panel-head">
-              <div><h2>Text in photos</h2><p id="ocrCopy">Read the text inside screenshots and documents so searches match it exactly. Runs once per photo, entirely on this machine.</p></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <div><h2>Text in photos</h2><p id="ocrCopy">Read the text inside screenshots and documents so searches match it exactly. Runs once per photo, entirely on this machine.</p></div>
+              </div>
               <button id="ocrScan" class="btn primary" type="button">Scan photo text</button>
-            </div>
-            <div id="ocrStatusLine" class="mono model-lines"></div>
-          </section>
+              <div id="ocrStatusLine" class="mono model-lines"></div>
+            </section>
 
-          <section class="panel">
-            <div class="panel-head">
-              <div><h2>Duplicates</h2><p>Exact copies and near-identical shots, grouped so you can pick a keeper.</p></div>
-              <button id="findDupes" class="btn" type="button">Scan for duplicates</button>
-            </div>
-            <div id="dupeList" class="dupe-list"></div>
-          </section>
+            <section class="panel span-2">
+              <div class="panel-head">
+                <div><h2>Duplicates</h2><p>Exact copies and near-identical shots, grouped so you can pick a keeper.</p></div>
+                <button id="findDupes" class="btn" type="button">Scan for duplicates</button>
+              </div>
+              <div id="dupeList" class="dupe-list"></div>
+            </section>
 
-          <section class="panel">
-            <div class="panel-head">
-              <div><h2>Backup</h2><p>Names, exact face corrections, albums, favorites, ratings and saved searches. Restore verifies the file and previews matches first. Originals and model weights need their own backup.</p></div>
+            <section class="panel">
+              <div class="panel-head">
+                <div><h2>Files needing attention</h2><p>Failed files stay here across restarts. Reconnect their drive or fix the file, then retry.</p></div>
+              </div>
+              <button id="retryFiles" class="btn" type="button">Retry failed files</button>
+              <div id="failedFiles" class="model-lines" aria-live="polite"></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <div><h2>Backup</h2><p>Names, face corrections, albums, favorites, ratings and saved searches. Restore verifies the file and previews matches first. Originals need their own backup.</p></div>
+              </div>
               <div class="panel-actions">
                 <button id="curationExport" class="btn primary" type="button">Export backup</button>
                 <button id="curationImportBtn" class="btn" type="button">Restore…</button>
                 <input id="curationFile" class="hidden" type="file" accept=".json,application/json" aria-label="Curation backup file">
               </div>
-            </div>
-            <div id="curationStatus" class="mono model-lines"></div>
-          </section>
+              <div id="curationStatus" class="mono model-lines"></div>
+            </section>
 
-          <section class="panel">
-            <div class="panel-head">
-              <div><h2>Models</h2><p id="modelStatusCopy">Everything runs on this machine.</p></div>
-            </div>
-            <div id="modelStatusList" class="mono model-lines"></div>
-          </section>
+            <section class="panel span-2">
+              <div class="panel-head">
+                <div><h2>Models</h2><p id="modelStatusCopy">Everything runs on this machine.</p></div>
+              </div>
+              <div id="modelStatusList" class="mono model-lines"></div>
+            </section>
+          </div>
         </div>
       </section>
     </main>
   </div>
 
-  <div id="photoModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Photo viewer">
-    <div class="modal-card">
-      <button id="modalClose" class="modal-close" type="button" aria-label="Close photo">×</button>
-      <button id="modalPrev" class="modal-nav prev hidden" type="button" aria-label="Previous photo">‹</button>
-      <button id="modalNext" class="modal-nav next hidden" type="button" aria-label="Next photo">›</button>
-      <div id="modalStage" class="modal-stage" title="Scroll to zoom · double-click to toggle · drag to pan">
-        <img id="modalImage" alt="Full-size photo" draggable="false">
-        <video id="modalVideo" class="hidden" controls playsinline preload="metadata" aria-label="Video player"></video>
-      </div>
-      <div id="videoFallback" class="video-fallback hidden">
-        <span>This video's codec isn't supported by the built-in player. The file itself is fine.</span>
-        <a id="videoFallbackLink" class="btn slim-btn" href="#" download>Open the original</a>
-      </div>
-      <div class="modal-info">
+  <section id="errorPanel" class="toast error hidden" role="alert">
+    <div><strong>Something needs attention</strong><p id="errorText"></p></div>
+    <button id="dismissError" class="btn ghost" type="button">Dismiss</button>
+  </section>
+
+  <div id="photoModal" class="modal viewer hidden" role="dialog" aria-modal="true" aria-label="Photo viewer">
+    <div class="viewer-main">
+      <div class="viewer-bar">
         <div class="modal-text">
           <strong id="modalName">Photo</strong>
           <span id="modalMeta" class="mono"></span>
         </div>
+        <div class="viewer-bar-actions">
+          <span id="modalPosition" class="mono viewer-pos"></span>
+          <button id="modalDetailsBtn" class="btn ghost icon-btn" type="button" aria-pressed="true" title="Show or hide details (I)">Info</button>
+          <button id="modalClose" class="modal-close" type="button" aria-label="Close photo">×</button>
+        </div>
+      </div>
+      <div id="modalStage" class="modal-stage" title="Scroll to zoom · double-click to toggle · drag to pan">
+        <img id="modalImage" alt="Full-size photo" draggable="false">
+        <video id="modalVideo" class="hidden" controls playsinline preload="metadata" aria-label="Video player"></video>
+      </div>
+      <button id="modalPrev" class="modal-nav prev hidden" type="button" aria-label="Previous photo">‹</button>
+      <button id="modalNext" class="modal-nav next hidden" type="button" aria-label="Next photo">›</button>
+      <div id="videoFallback" class="video-fallback hidden">
+        <span>This video's codec isn't supported by the built-in player. The file itself is fine.</span>
+        <a id="videoFallbackLink" class="btn slim-btn" href="#" download>Open the original</a>
+      </div>
+    </div>
+
+    <aside id="viewerSide" class="viewer-side" aria-label="Photo details">
+      <section class="side-sec">
+        <div class="curation-controls">
+          <button id="modalFavorite" class="btn" type="button" aria-pressed="false">♡ Favorite</button>
+          <label class="rating-label">Rating <select id="modalRating" class="select slim" aria-label="Photo rating">
+            <option value="0">Unrated</option><option value="1">★</option><option value="2">★★</option>
+            <option value="3">★★★</option><option value="4">★★★★</option><option value="5">★★★★★</option>
+          </select></label>
+        </div>
+        <span id="modalQuality" class="quality-explanation"></span>
+      </section>
+
+      <section class="side-sec">
         <div class="modal-buttons">
-          <button id="modalDetailsBtn" class="btn ghost" type="button">Details</button>
-          <button id="modalCopyBtn" class="btn ghost" type="button" title="Copy the picture to the clipboard">Copy image</button>
-          <button id="modalRevealBtn" class="btn ghost" type="button" title="Show the original file in Explorer">Show in Explorer</button>
-          <button id="modalSimilar" class="btn ghost" type="button">More like this</button>
+          <button id="modalSimilar" class="btn" type="button">More like this</button>
+          <button id="modalBurst" class="btn" type="button">Compare burst</button>
           <div class="album-add">
-            <button id="modalAlbumBtn" class="btn ghost" type="button" aria-haspopup="true" aria-expanded="false">Add to album</button>
-            <div id="albumPickPanel" class="picker-panel right hidden">
+            <button id="modalAlbumBtn" class="btn" type="button" aria-haspopup="true" aria-expanded="false">Add to album</button>
+            <div id="albumPickPanel" class="picker-panel hidden">
               <div id="albumPickList" class="picker-list"></div>
               <form id="albumPickCreate" class="album-create">
                 <input id="albumPickName" class="field slim" type="text" maxlength="200" placeholder="New album…" aria-label="New album name">
@@ -304,27 +352,26 @@
               </form>
             </div>
           </div>
+          <button id="modalCopyBtn" class="btn ghost" type="button" title="Copy the picture to the clipboard">Copy image</button>
+          <button id="modalRevealBtn" class="btn ghost" type="button" title="Show the original file in Explorer">Show in Explorer</button>
         </div>
-      </div>
-      <div id="modalExif" class="exif hidden"></div>
-      <div class="curation-controls">
-        <button id="modalFavorite" class="btn" type="button" aria-pressed="false">♡ Favorite</button>
-        <label>Rating <select id="modalRating" class="select slim" aria-label="Photo rating">
-          <option value="0">Unrated</option><option value="1">★</option><option value="2">★★</option>
-          <option value="3">★★★</option><option value="4">★★★★</option><option value="5">★★★★★</option>
-        </select></label>
-        <button id="modalBurst" class="btn" type="button">Compare burst</button>
-        <span id="modalQuality" class="quality-explanation"></span>
-      </div>
-      <div id="modalFaces" class="modal-faces hidden">
+      </section>
+
+      <section id="modalFaces" class="side-sec modal-faces hidden">
+        <h4 class="side-title mono">PEOPLE</h4>
         <div id="modalFacesRow" class="faces-row"></div>
         <div id="faceActions" class="face-actions hidden">
           <span id="faceActionsLabel" class="mono"></span>
           <button id="faceProfile" class="btn slim-btn" type="button">Open profile</button>
           <button id="faceSearch" class="btn slim-btn" type="button">Their photos</button>
         </div>
-      </div>
-    </div>
+      </section>
+
+      <section id="modalExifSec" class="side-sec hidden">
+        <h4 class="side-title mono">DETAILS</h4>
+        <div id="modalExif" class="exif"></div>
+      </section>
+    </aside>
   </div>
 
   <div id="selectionBar" class="selection-bar hidden" role="toolbar" aria-label="Selected photos">
@@ -384,9 +431,12 @@
       <div class="shortcut-grid">
         <span><span class="kbd mono">/</span></span><span>Jump to search</span>
         <span><span class="kbd mono">Ctrl</span>+click · <span class="kbd mono">Shift</span>+click</span><span>Select photos · select a range</span>
-        <span><span class="kbd mono">Ctrl</span>+<span class="kbd mono">A</span></span><span>Select everything on this page</span>
+        <span><span class="kbd mono">Ctrl</span>+<span class="kbd mono">A</span></span><span>Select every loaded photo</span>
         <span><span class="kbd mono">Delete</span></span><span>Move to the Recycle Bin — press twice to confirm</span>
         <span><span class="kbd mono">←</span> <span class="kbd mono">→</span></span><span>Previous / next photo in the viewer</span>
+        <span><span class="kbd mono">F</span></span><span>Favorite or unfavorite the open photo</span>
+        <span><span class="kbd mono">1</span>–<span class="kbd mono">5</span> · <span class="kbd mono">`</span></span><span>Rate the open photo · clear its rating</span>
+        <span><span class="kbd mono">I</span></span><span>Show or hide the viewer's details panel</span>
         <span><span class="kbd mono">+</span> <span class="kbd mono">−</span> <span class="kbd mono">0</span></span><span>Zoom in / out / reset in the viewer</span>
         <span><span class="kbd mono">Space</span></span><span>Play or pause a video</span>
         <span><span class="kbd mono">Ctrl</span>+<span class="kbd mono">V</span></span><span>Paste an image to search by it</span>
@@ -425,7 +475,7 @@
         <div id="personSuggestSection" class="person-section hidden">
           <div class="section-head">
             <h4>Is this also them?</h4>
-            <span class="section-hint mono">✓ adds the face · ✗ hides it for good</span>
+            <span class="section-hint mono">✓ ADDS THE FACE · ✗ HIDES IT FOR GOOD</span>
           </div>
           <div id="personSuggestions" class="faces-row"></div>
         </div>

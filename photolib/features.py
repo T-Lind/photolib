@@ -59,18 +59,27 @@ class LibraryFeatures:
         ids = list(map(int, image_ids))
         measurements = {}
         face_quality = {}
-        # Bound predicates and Arrow vector-free reads even for a full browse.
-        for start in range(0, len(ids), 4096):
-            chunk = ids[start:start+4096]
-            measurements.update(quality.get(self.library, chunk))
-            if people_ids:
-                where = (f"image_id IN ({','.join(map(str,chunk))}) AND "
-                         f"person_id IN ({','.join(str(int(p)) for p in people_ids)})")
-                faces = self.library.faces.to_lance().to_table(
-                    columns=["image_id", "person_id", "quality"], filter=where)
-                for face in faces.to_pylist():
-                    key = (face["image_id"], face["person_id"])
-                    face_quality[key] = max(face_quality.get(key, 0), face["quality"] or 0)
+        if len(ids) > 4096:
+            # A whole-library "best quality" browse: one vector-free read of
+            # the small quality table beats one full scan per 4096-id chunk.
+            wanted = set(ids)
+            measurements = {i: m for i, m in quality.get(self.library).items()
+                            if i in wanted}
+        else:
+            # Bound predicates and Arrow vector-free reads for a page.
+            measurements = quality.get(self.library, ids)
+        if people_ids and ids:
+            # The selected people's faces, read once through the person_id
+            # index rather than once per chunk of candidate photos.
+            wanted = set(ids)
+            where = f"person_id IN ({','.join(str(int(p)) for p in people_ids)})"
+            faces = self.library.faces.to_lance().to_table(
+                columns=["image_id", "person_id", "quality"], filter=where)
+            for face in faces.to_pylist():
+                if face["image_id"] not in wanted:
+                    continue
+                key = (face["image_id"], face["person_id"])
+                face_quality[key] = max(face_quality.get(key, 0), face["quality"] or 0)
         out = {}
         for image_id in ids:
             m = measurements.get(image_id)

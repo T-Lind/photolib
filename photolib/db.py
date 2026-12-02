@@ -335,20 +335,25 @@ class Library:
         return stored
 
     # -- ids -------------------------------------------------------------
-    def next_id(self, table_name: str, column: str) -> int:
-        """Smallest unused id. Cheap: reads one small column."""
+    def next_id(self, table_name: str, column: str, count: int = 1) -> int:
+        """Reserve ``count`` never-used ids and return the first of them.
+
+        Cheap: reads one small column. Serialised, so two threads (an ingest
+        job and a request) can never be handed the same id.
+        """
         import pyarrow.compute as pc
 
-        tbl = self._db.open_table(table_name)
         from . import catalog
-        stored = catalog.records(self, "next-id:").get(table_name, 0)
-        maximum = -1
-        if tbl.count_rows(None):
-            arr = tbl.to_lance().to_table(columns=[column])[column]
-            maximum = int(pc.max(arr).as_py())
-        value = max(stored, maximum + 1)
-        catalog.put(self, f"next-id:{table_name}", value + 1)
-        return value
+        with self._lock:
+            tbl = self._db.open_table(table_name)
+            stored = catalog.records(self, "next-id:").get(table_name, 0)
+            maximum = -1
+            if tbl.count_rows(None):
+                arr = tbl.to_lance().to_table(columns=[column])[column]
+                maximum = int(pc.max(arr).as_py())
+            value = max(stored, maximum + 1)
+            catalog.put(self, f"next-id:{table_name}", value + max(1, int(count)))
+            return value
 
     # -- indexes ---------------------------------------------------------
     def build_indexes(self, min_rows: int, force: bool = False) -> Dict[str, str]:
