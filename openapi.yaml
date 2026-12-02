@@ -322,23 +322,23 @@ paths:
         in: query
         required: false
         schema:
-          type: string
           enum:
           - small
           - medium
           - grid
           - large
           - preview
+          type: string
           default: grid
           title: Size
       - name: format
         in: query
         required: false
         schema:
-          type: string
           enum:
           - webp
           - jpeg
+          type: string
           default: webp
           title: Format
       responses:
