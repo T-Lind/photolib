@@ -6,7 +6,7 @@ import hashlib
 import logging
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
@@ -16,6 +16,11 @@ from ...service import PhotoService
 from ...thumbnails import SIZES
 from ..deps import get_service, translate_errors
 from ..schemas import ExportRequest, TrashRequest
+
+# Literal types, not Query(enum=...): FastAPI dropped arbitrary schema
+# keywords on Query, and a Literal also rejects unknown values with a 422.
+ThumbSize = Literal[tuple(SIZES)]  # type: ignore[valid-type]
+ThumbFormat = Literal["webp", "jpeg"]
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/images", tags=["images"])
@@ -117,8 +122,8 @@ def get_original(image_id: int, request: Request,
 
 @router.get("/{image_id}/thumbnail")
 def get_thumbnail(image_id: int, request: Request,
-                  size: str = Query("grid", enum=list(SIZES)),
-                  format: str = Query("webp", enum=["webp", "jpeg"]),
+                  size: ThumbSize = Query("grid"),
+                  format: ThumbFormat = Query("webp"),
                   service: PhotoService = Depends(get_service)):
     """A cached thumbnail, generated on first request."""
     try:
